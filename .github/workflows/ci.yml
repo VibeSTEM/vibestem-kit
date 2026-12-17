@@ -1,5 +1,5 @@
-# PR 与主分支推送门禁：格式、分层依赖检查、Clippy、Git hooks、依赖审计、Linux 测试与 Miri。
-# 纯 Markdown 与根目录 LICENSE 变更直接跳过。
+# PR 门禁与每周全量诊断：格式、分层依赖检查、Clippy、Git hooks、依赖审计、测试与 Miri。
+# main 通过受保护分支 PR 合并，不再重复触发 push CI；纯 Markdown 与根目录 LICENSE 变更直接跳过。
 name: CI
 
 on:
@@ -9,11 +9,6 @@ on:
         description: 每周诊断在三个宿主上运行完整质量检查
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE"
   pull_request:
     paths-ignore:
       - "**/*.md"
@@ -174,7 +169,7 @@ jobs:
 
   miri:
     needs: scope
-    if: needs.scope.outputs.miri == 'true'
+    if: inputs.full-quality && needs.scope.outputs.miri == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -184,7 +179,7 @@ jobs:
 
   credentials:
     needs: scope
-    if: contains(fromJSON(needs.scope.outputs.packages), 'vibestem-platform')
+    if: inputs.full-quality && contains(fromJSON(needs.scope.outputs.packages), 'vibestem-platform')
     strategy:
       fail-fast: false
       matrix:
