@@ -60,6 +60,29 @@ fn failure(
     })
 }
 
+/// 按环境变量覆盖与保守上限计算受控并行度，至少返回 `1`。
+///
+/// 适用于 CTest 或跨进程扫描等外部并行调度：当 `env_var` 提供正整数时优先采用，
+/// 否则使用宿主可用并发数与 `cap` 的较小值。
+#[must_use]
+pub fn parallel_jobs(env_var: &str, cap: usize) -> usize {
+    parallel_jobs_from(std::env::var(env_var).ok().as_deref(), cap)
+}
+
+fn parallel_jobs_from(override_value: Option<&str>, cap: usize) -> usize {
+    if let Some(explicit) = override_value
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|&jobs| jobs > 0)
+    {
+        return explicit;
+    }
+    let effective_cap = cap.max(1);
+    std::thread::available_parallelism()
+        .map(|count| count.get().min(effective_cap))
+        .unwrap_or(1)
+        .max(1)
+}
+
 /// 透传 stdio 运行子进程并要求成功退出，诊断使用可执行文件和参数。
 ///
 /// # Errors

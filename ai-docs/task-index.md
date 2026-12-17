@@ -6,3 +6,4 @@
 | --- | --- | --- | --- |
 | 001 | done | [初始化 vibestem-kit 工作区与通用库](task/001-initialize-vibestem-kit.md) | 建立工作区、平台/Agent/工具库，并迁入网格几何与 `.pa` DSL crate |
 | 002 | done | [将 DSL 扩展名约定统一切换为 `.vs`](task/002-dsl-vs-extension.md) | 统一切换 `vibestem-dsl-core` / `vibestem-dslc` 扩展名、基线、benchmark 与文档 |
+| 003 | done | [幂等目录/编译数据库发布与受控并行度原语](task/003-idempotent-publish-and-parallel-jobs.md) | `directory` / `compile_database` 幂等发布防抖与 `command::parallel_jobs` |

@@ -52,7 +52,69 @@ pub fn replace_directory_with_files(
     ordinary_directory(&locks)?;
     let _lock = tools::install_lock_in(&locks, "directory-publish")?;
 
-    replace_locked(&target, files, &mut |from, to| fs::rename(from, to))
+    replace_locked(&target, files, false, &mut |from, to| fs::rename(from, to))
+}
+
+/// 与 [`replace_directory_with_files`] 相同，但在完成未决事务恢复后若目标目录已包含完全一致的文件集合与字节内容，
+/// 则跳过暂存与重命名、保留既有文件 mtime（避免触发下游 Ninja 等构建工具的级联重编）。
+pub fn sync_directory_with_files(
+    target: &Path,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> crate::Result {
+    validate_names(files)?;
+
+    let raw_parent = target
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = target
+        .file_name()
+        .and_then(|part| part.to_str())
+        .filter(|part| is_safe_file_name(part))
+        .ok_or_else(|| format!("目标目录名无效：{}", target.display()))?;
+    if name.eq_ignore_ascii_case(".vibestem-xtask-locks")
+        || name.eq_ignore_ascii_case(".vibestem-download-locks")
+    {
+        return Err("目标目录名与 vibestem-xtask 发布锁目录冲突".into());
+    }
+    fs::create_dir_all(raw_parent)?;
+    let parent = fs::canonicalize(raw_parent)?;
+    let target = parent.join(name);
+
+    let locks = parent.join(".vibestem-xtask-locks");
+    ordinary_directory(&locks)?;
+    let _lock = tools::install_lock_in(&locks, "directory-publish")?;
+
+    replace_locked(&target, files, true, &mut |from, to| fs::rename(from, to))
+}
+
+fn directory_matches_files(target: &Path, files: &BTreeMap<String, Vec<u8>>) -> bool {
+    let Ok(entries) = fs::read_dir(target) else {
+        return false;
+    };
+    let mut existing_count = 0usize;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let Ok(file_type) = entry.file_type() else {
+            return false;
+        };
+        if !file_type.is_file() {
+            return false;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            return false;
+        };
+        let Some(expected) = files.get(&name) else {
+            return false;
+        };
+        if fs::read(entry.path()).ok().as_deref() != Some(expected.as_slice()) {
+            return false;
+        }
+        existing_count += 1;
+    }
+    existing_count == files.len()
 }
 
 fn validate_names(files: &BTreeMap<String, Vec<u8>>) -> crate::Result {
@@ -96,6 +158,7 @@ fn is_safe_file_name(name: &str) -> bool {
 fn replace_locked(
     target: &Path,
     files: &BTreeMap<String, Vec<u8>>,
+    skip_if_unchanged: bool,
     rename: &mut impl FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> crate::Result {
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
@@ -111,6 +174,10 @@ fn replace_locked(
     recover(target, &transaction, rename)
         .map_err(|error| format!("恢复事务 {} 失败：{error}", transaction.display()))?;
     let had_previous = ordinary_directory(target)?;
+    // 内容与文件集合完全一致时跳过替换，避免刷新 mtime 触发下游 Ninja/构建工具级联重编。
+    if skip_if_unchanged && had_previous && directory_matches_files(target, files) {
+        return Ok(());
+    }
 
     // 先完整准备事务再登记。登记前中断最多留下不包含旧树的临时目录。
     let pending = Staging::create(&locks, "publish")?;
