@@ -5,3 +5,4 @@
 | 编号 | 状态 | 任务 | 说明 |
 | --- | --- | --- | --- |
 | 001 | done | [初始化 vibestem-kit 工作区与通用库](task/001-initialize-vibestem-kit.md) | 建立工作区、平台/Agent/工具库，并迁入网格几何与 `.pa` DSL crate |
+| 002 | done | [将 DSL 扩展名约定统一切换为 `.vs`](task/002-dsl-vs-extension.md) | 统一切换 `vibestem-dsl-core` / `vibestem-dslc` 扩展名、基线、benchmark 与文档 |

@@ -5,17 +5,17 @@ use vibestem_dsl_core::{
     source_prefix,
 };
 
-const CATALOG: &str = include_str!("fixtures/caret-cn.pa");
+const CATALOG: &str = include_str!("fixtures/caret-cn.vs");
 
 #[test]
 fn artifact_metadata_matches_the_validated_payload_and_normalized_locale() {
     let snapshot = parse_artifacts([
         ArtifactSource {
-            source_id: "theme.pa",
+            source_id: "theme.vs",
             source: "version: 1\nkind: theme\n",
         },
         ArtifactSource {
-            source_id: "language.pa",
+            source_id: "language.vs",
             source: "version: 1\nkind: language\nlanguage: cn\n\n[App]\nopen:\n  src: Open\n  tr: 打开\n",
         },
     ])
@@ -23,7 +23,7 @@ fn artifact_metadata_matches_the_validated_payload_and_normalized_locale() {
     let language = snapshot
         .documents()
         .iter()
-        .find(|document| document.source_id() == "language.pa")
+        .find(|document| document.source_id() == "language.vs")
         .expect("language artifact is retained");
     assert_eq!(language.version(), 1);
     assert_eq!(language.kind(), Kind::Language);
@@ -34,7 +34,7 @@ fn artifact_metadata_matches_the_validated_payload_and_normalized_locale() {
     let theme = snapshot
         .documents()
         .iter()
-        .find(|document| document.source_id() == "theme.pa")
+        .find(|document| document.source_id() == "theme.vs")
         .expect("theme artifact is retained");
     assert_eq!(theme.kind(), Kind::Theme);
     assert_eq!(theme.locale(), None);
@@ -73,8 +73,8 @@ fn artifact_outputs_match_the_pre_refactor_baseline() -> Result<(), vibestem_dsl
         format!("{:?}", vibestem_dsl_core::Rule::document),
         "document"
     );
-    let source = include_str!("fixtures/artifacts.pa");
-    let canonical = include_str!("fixtures/artifacts.formatted.pa");
+    let source = include_str!("fixtures/artifacts.vs");
+    let canonical = include_str!("fixtures/artifacts.formatted.vs");
     let expected_ts = include_str!("fixtures/artifacts.ts");
     let document = parse(source)?;
     assert_eq!(vibestem_dsl_core::format_document(&document), canonical);
@@ -88,8 +88,8 @@ fn artifact_outputs_match_the_pre_refactor_baseline() -> Result<(), vibestem_dsl
 #[test]
 fn artifact_snapshot_has_a_stable_cross_platform_encoding() {
     let input = ArtifactSource {
-        source_id: "tests/fixtures/dsl/artifacts.pa",
-        source: include_str!("fixtures/artifacts.pa"),
+        source_id: "tests/fixtures/dsl/artifacts.vs",
+        source: include_str!("fixtures/artifacts.vs"),
     };
     let snapshot = parse_artifacts([input]).expect("fixture should aggregate");
     let encoded = snapshot.canonical_json().expect("snapshot serializes");
@@ -103,7 +103,7 @@ fn artifact_snapshot_has_a_stable_cross_platform_encoding() {
 fn omitted_context_and_catalog_use_caller_defaults() {
     let source = "version: 1\nkind: language\nlanguage: cn\n\nhello:\n  src: Hello\n  tr: 你好\n";
     let default_snapshot = parse_artifacts([ArtifactSource {
-        source_id: "implicit.pa",
+        source_id: "implicit.vs",
         source,
     }])
     .expect("implicit context parses with default context");
@@ -124,7 +124,7 @@ fn omitted_context_and_catalog_use_caller_defaults() {
 
     let custom_snapshot = parse_artifacts_with_default_context(
         [ArtifactSource {
-            source_id: "implicit.pa",
+            source_id: "implicit.vs",
             source,
         }],
         "App",
@@ -140,7 +140,7 @@ fn omitted_context_and_catalog_use_caller_defaults() {
 #[test]
 fn snapshot_emits_one_deterministic_ts_per_locale() {
     let snapshot = parse_artifacts([ArtifactSource {
-        source_id: "caret-cn.pa",
+        source_id: "caret-cn.vs",
         source: CATALOG,
     }])
     .expect("catalog should aggregate");
@@ -148,17 +148,17 @@ fn snapshot_emits_one_deterministic_ts_per_locale() {
         .emit_translation_sources()
         .expect("language Artifact should emit TS");
     assert_eq!(outputs.len(), 1);
-    assert_eq!(outputs[0].source_id(), "caret-cn.pa");
+    assert_eq!(outputs[0].source_id(), "caret-cn.vs");
     assert_eq!(outputs[0].file_name(), "default_zh_CN.ts");
     assert!(outputs[0].contents().contains("language=\"zh_CN\""));
 
     let duplicate = parse_artifacts([
         ArtifactSource {
-            source_id: "first.pa",
+            source_id: "first.vs",
             source: CATALOG,
         },
         ArtifactSource {
-            source_id: "second.pa",
+            source_id: "second.vs",
             source: CATALOG,
         },
     ])
@@ -178,11 +178,11 @@ fn translation_names_that_differ_only_by_case_are_rejected() {
     let chinese = english.replace("catalog: Caret", "catalog: caret");
     let snapshot = parse_artifacts([
         ArtifactSource {
-            source_id: "upper.pa",
+            source_id: "upper.vs",
             source: english,
         },
         ArtifactSource {
-            source_id: "lower.pa",
+            source_id: "lower.vs",
             source: &chinese,
         },
     ])
@@ -203,44 +203,44 @@ fn artifact_order_is_canonical_and_failures_keep_source_ids() {
     let theme = "version: 1\nkind: theme\n\nvalues:\n  control-height: int = 24\n";
     let left = parse_artifacts([
         ArtifactSource {
-            source_id: "z-theme.pa",
+            source_id: "z-theme.vs",
             source: theme,
         },
         ArtifactSource {
-            source_id: "b-vars.pa",
+            source_id: "b-vars.vs",
             source: variables,
         },
         ArtifactSource {
-            source_id: "a-vars.pa",
+            source_id: "a-vars.vs",
             source: variables,
         },
     ])
     .expect("all documents should aggregate");
     let right = parse_artifacts([
         ArtifactSource {
-            source_id: "a-vars.pa",
+            source_id: "a-vars.vs",
             source: variables,
         },
         ArtifactSource {
-            source_id: "b-vars.pa",
+            source_id: "b-vars.vs",
             source: variables,
         },
         ArtifactSource {
-            source_id: "z-theme.pa",
+            source_id: "z-theme.vs",
             source: theme,
         },
     ])
     .expect("same documents in another input order should aggregate");
     assert_eq!(left, right);
-    assert_eq!(left.documents()[0].source_id(), "z-theme.pa");
-    assert_eq!(left.documents()[1].source_id(), "a-vars.pa");
+    assert_eq!(left.documents()[0].source_id(), "z-theme.vs");
+    assert_eq!(left.documents()[1].source_id(), "a-vars.vs");
 
     let error = parse_artifacts([ArtifactSource {
-        source_id: "broken.pa",
+        source_id: "broken.vs",
         source: "version: 2\nkind: variables\n\nvalues:\n  scale: real = 0.5\n",
     }])
     .expect_err("unsupported version should fail");
-    assert_eq!(error.diagnostics[0].source_id, "broken.pa");
+    assert_eq!(error.diagnostics[0].source_id, "broken.vs");
     assert_eq!(
         error.diagnostics[0].diagnostic.code,
         "pa.unsupported_version"

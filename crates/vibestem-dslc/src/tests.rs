@@ -56,7 +56,7 @@ fn missing_or_unknown_command_reports_usage() {
 #[test]
 fn check_and_validate_accept_canonical_dictionary() -> Result<(), Box<dyn std::error::Error>> {
     let (dir, _cleanup) = temp_dir("check")?;
-    let input = write(&dir, "ok.pa", LANGUAGE_CANONICAL)?;
+    let input = write(&dir, "ok.vs", LANGUAGE_CANONICAL)?;
     for command in ["check", "validate"] {
         run(vec![command.to_owned(), input.display().to_string()])?;
     }
@@ -66,7 +66,7 @@ fn check_and_validate_accept_canonical_dictionary() -> Result<(), Box<dyn std::e
 #[test]
 fn check_reports_parse_diagnostics() -> Result<(), Box<dyn std::error::Error>> {
     let (dir, _cleanup) = temp_dir("check-bad")?;
-    let input = write(&dir, "bad.pa", "version: 1\nkind: language\nlanguage: en\n")?;
+    let input = write(&dir, "bad.vs", "version: 1\nkind: language\nlanguage: en\n")?;
     assert!(
         matches!(
             run(vec!["check".to_owned(), input.display().to_string()]),
@@ -81,13 +81,13 @@ fn check_reports_parse_diagnostics() -> Result<(), Box<dyn std::error::Error>> {
 fn check_accepts_fsm_documents_and_reports_fsm_diagnostics()
 -> Result<(), Box<dyn std::error::Error>> {
     let (dir, _cleanup) = temp_dir("check-fsm")?;
-    let input = write(&dir, "fsm.pa", FSM_CANONICAL)?;
+    let input = write(&dir, "fsm.vs", FSM_CANONICAL)?;
     run(vec!["check".to_owned(), input.display().to_string()])?;
     run(vec!["validate".to_owned(), input.display().to_string()])?;
 
     let broken = write(
         &dir,
-        "fsm-broken.pa",
+        "fsm-broken.vs",
         "version: 1\nkind: fsm\nname: broken\ninitial: A\n\nstates:\n  A: active\n  B: terminal\n\ntransitions:\n  go:\n    from: A\n    on: advance\n    to: Nowhere\n",
     )?;
     assert!(
@@ -116,13 +116,13 @@ fn check_accepts_fsm_documents_and_reports_fsm_diagnostics()
 #[test]
 fn format_normalizes_fsm_field_order() -> Result<(), Box<dyn std::error::Error>> {
     let (dir, _cleanup) = temp_dir("format-fsm")?;
-    let dirty = write(&dir, "fsm-dirty.pa", FSM_NEEDS_FORMAT)?;
+    let dirty = write(&dir, "fsm-dirty.vs", FSM_NEEDS_FORMAT)?;
     run(vec!["format".to_owned(), dirty.display().to_string()])?;
-    assert_eq!(read(&dir, "fsm-dirty.pa")?, FSM_CANONICAL);
+    assert_eq!(read(&dir, "fsm-dirty.vs")?, FSM_CANONICAL);
 
-    let clean = write(&dir, "fsm-clean.pa", FSM_CANONICAL)?;
+    let clean = write(&dir, "fsm-clean.vs", FSM_CANONICAL)?;
     run(vec!["format".to_owned(), clean.display().to_string()])?;
-    assert_eq!(read(&dir, "fsm-clean.pa")?, FSM_CANONICAL);
+    assert_eq!(read(&dir, "fsm-clean.vs")?, FSM_CANONICAL);
 
     let check_clean = vec![
         "format".to_owned(),
@@ -135,7 +135,7 @@ fn format_normalizes_fsm_field_order() -> Result<(), Box<dyn std::error::Error>>
             run(vec![
                 "format".to_owned(),
                 "--check".to_owned(),
-                write(&dir, "fsm-dirty2.pa", FSM_NEEDS_FORMAT)?.display().to_string(),
+                write(&dir, "fsm-dirty2.vs", FSM_NEEDS_FORMAT)?.display().to_string(),
             ]),
             Err(ref error) if error.to_string().contains("requires formatting")
         ),
@@ -148,7 +148,7 @@ fn format_normalizes_fsm_field_order() -> Result<(), Box<dyn std::error::Error>>
 fn emit_ts_writes_requested_locale_and_cleans_temporary() -> Result<(), Box<dyn std::error::Error>>
 {
     let (dir, _cleanup) = temp_dir("emit")?;
-    let input = write(&dir, "cn.pa", LANGUAGE_CANONICAL)?;
+    let input = write(&dir, "cn.vs", LANGUAGE_CANONICAL)?;
     let output = dir.join("out.ts");
     let arguments = vec![
         "emit-ts".to_owned(),
@@ -166,7 +166,7 @@ fn emit_ts_writes_requested_locale_and_cleans_temporary() -> Result<(), Box<dyn 
 #[test]
 fn emit_ts_falls_back_to_document_locale() -> Result<(), Box<dyn std::error::Error>> {
     let (dir, _cleanup) = temp_dir("emit-doc-locale")?;
-    let input = write(&dir, "en.pa", LANGUAGE_CANONICAL)?;
+    let input = write(&dir, "en.vs", LANGUAGE_CANONICAL)?;
     let output = dir.join("out.ts");
     let arguments = vec![
         "emit-ts".to_owned(),
@@ -182,7 +182,7 @@ fn emit_ts_falls_back_to_document_locale() -> Result<(), Box<dyn std::error::Err
 fn emit_ts_rejects_non_language_kind_and_missing_output() -> Result<(), Box<dyn std::error::Error>>
 {
     let (dir, _cleanup) = temp_dir("emit-bad")?;
-    let input = write(&dir, "vars.pa", VARIABLES)?;
+    let input = write(&dir, "vars.vs", VARIABLES)?;
     assert!(
         matches!(
             run(vec![
@@ -207,20 +207,20 @@ fn emit_ts_rejects_non_language_kind_and_missing_output() -> Result<(), Box<dyn 
 #[test]
 fn format_writes_only_when_needed() -> Result<(), Box<dyn std::error::Error>> {
     let (dir, _cleanup) = temp_dir("format")?;
-    let dirty = write(&dir, "dirty.pa", LANGUAGE_NEEDS_FORMAT)?;
+    let dirty = write(&dir, "dirty.vs", LANGUAGE_NEEDS_FORMAT)?;
     run(vec!["format".to_owned(), dirty.display().to_string()])?;
-    assert_eq!(read(&dir, "dirty.pa")?, LANGUAGE_CANONICAL);
+    assert_eq!(read(&dir, "dirty.vs")?, LANGUAGE_CANONICAL);
 
-    let clean = write(&dir, "clean.pa", LANGUAGE_CANONICAL)?;
+    let clean = write(&dir, "clean.vs", LANGUAGE_CANONICAL)?;
     run(vec!["format".to_owned(), clean.display().to_string()])?;
-    assert_eq!(read(&dir, "clean.pa")?, LANGUAGE_CANONICAL);
+    assert_eq!(read(&dir, "clean.vs")?, LANGUAGE_CANONICAL);
     Ok(())
 }
 
 #[test]
 fn format_check_distinguishes_clean_and_dirty() -> Result<(), Box<dyn std::error::Error>> {
     let (dir, _cleanup) = temp_dir("format-check")?;
-    let clean = write(&dir, "clean.pa", LANGUAGE_CANONICAL)?;
+    let clean = write(&dir, "clean.vs", LANGUAGE_CANONICAL)?;
     let arguments = vec![
         "format".to_owned(),
         "--check".to_owned(),
@@ -228,7 +228,7 @@ fn format_check_distinguishes_clean_and_dirty() -> Result<(), Box<dyn std::error
     ];
     run(arguments)?;
 
-    let dirty = write(&dir, "dirty.pa", LANGUAGE_NEEDS_FORMAT)?;
+    let dirty = write(&dir, "dirty.vs", LANGUAGE_NEEDS_FORMAT)?;
     assert!(
         matches!(
             run(vec![
@@ -251,14 +251,14 @@ fn read_source_reports_missing_invalid_utf8_and_oversized_files()
         matches!(
             run(vec![
                 "check".to_owned(),
-                dir.join("absent.pa").display().to_string(),
+                dir.join("absent.vs").display().to_string(),
             ]),
             Err(ref error) if error.to_string().starts_with("read ")
         ),
         "缺失文件必须报 read 诊断"
     );
 
-    let invalid = dir.join("invalid.pa");
+    let invalid = dir.join("invalid.vs");
     fs::write(&invalid, [0xffu8, 0xfe])?;
     assert!(
         matches!(
@@ -268,7 +268,7 @@ fn read_source_reports_missing_invalid_utf8_and_oversized_files()
         "非法 UTF-8 必须带字节位置"
     );
 
-    let oversized = dir.join("oversized.pa");
+    let oversized = dir.join("oversized.vs");
     fs::write(&oversized, vec![b'x'; MAX_SOURCE_BYTES + 1])?;
     assert!(matches!(
         run(vec!["check".to_owned(), oversized.display().to_string()]),

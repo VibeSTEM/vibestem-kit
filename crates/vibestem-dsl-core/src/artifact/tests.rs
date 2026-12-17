@@ -15,11 +15,11 @@ fn empty_and_duplicate_sources_return_stable_diagnostics() {
     let source = "version: 1\nkind: variables\n\nvalues:\n  scale: real = 0.5\n";
     let duplicate = parse_artifacts([
         ArtifactSource {
-            source_id: "same.pa",
+            source_id: "same.vs",
             source,
         },
         ArtifactSource {
-            source_id: "same.pa",
+            source_id: "same.vs",
             source,
         },
     ])
@@ -28,14 +28,14 @@ fn empty_and_duplicate_sources_return_stable_diagnostics() {
         duplicate.diagnostics[0].diagnostic.code,
         "pa.duplicate_source_id"
     );
-    assert_eq!(duplicate.diagnostics[0].source_id, "same.pa");
+    assert_eq!(duplicate.diagnostics[0].source_id, "same.vs");
 }
 
 #[test]
 fn artifact_source_count_is_bounded() {
     let source = "version: 1\nkind: variables\n\nvalues:\n  scale: real = 0.5\n";
     let source_ids = (0..=MAX_ARTIFACT_SOURCES)
-        .map(|index| format!("source-{index}.pa"))
+        .map(|index| format!("source-{index}.vs"))
         .collect::<Vec<_>>();
     let inputs = source_ids
         .iter()
@@ -53,7 +53,7 @@ fn artifact_source_count_is_bounded() {
 fn aggregate_input_bytes_are_bounded_before_parsing() {
     let oversized = "x".repeat(MAX_ARTIFACT_BYTES + 1);
     let error = parse_artifacts([ArtifactSource {
-        source_id: "oversized.pa",
+        source_id: "oversized.vs",
         source: &oversized,
     }])
     .expect_err("aggregate byte limit must fail before parsing the document");
@@ -61,7 +61,7 @@ fn aggregate_input_bytes_are_bounded_before_parsing() {
         error.diagnostics[0].diagnostic.code,
         "pa.artifact_too_large"
     );
-    assert_eq!(error.diagnostics[0].source_id, "oversized.pa");
+    assert_eq!(error.diagnostics[0].source_id, "oversized.vs");
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn artifact_declaration_total_is_bounded() {
             source
         })
         .collect::<Vec<_>>();
-    let exact_limit = ["a.pa", "b.pa", "c.pa", "d.pa"]
+    let exact_limit = ["a.vs", "b.vs", "c.vs", "d.vs"]
         .iter()
         .zip(&sources)
         .map(|(source_id, source)| ArtifactSource { source_id, source });
@@ -93,12 +93,12 @@ fn artifact_declaration_total_is_bounded() {
     );
 
     let extra = "version: 1\nkind: language\nlanguage: en\n\n[App]\nextra:\n  src: Extra\n";
-    let over_limit = ["a.pa", "b.pa", "c.pa", "d.pa"]
+    let over_limit = ["a.vs", "b.vs", "c.vs", "d.vs"]
         .iter()
         .zip(&sources)
         .map(|(source_id, source)| ArtifactSource { source_id, source })
         .chain(std::iter::once(ArtifactSource {
-            source_id: "e.pa",
+            source_id: "e.vs",
             source: extra,
         }));
     let error = parse_artifacts(over_limit).expect_err("aggregate limit must be enforced");

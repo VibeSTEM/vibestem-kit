@@ -1,4 +1,4 @@
-//! `.pa` DSL 命令行编译器入口。
+//! `.vs` DSL 命令行编译器入口。
 //
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
@@ -130,7 +130,7 @@ fn write_atomically(path: &Path, contents: &[u8]) -> Result<(), Box<dyn std::err
 }
 
 fn usage() -> String {
-    "usage: vibestem-dslc check <input.pa> | emit-ts <input.pa> <output.ts> [locale] | format [--check] <input.pa>; kind: fsm is accepted by check/format".to_owned()
+    "usage: vibestem-dslc check <input.vs> | emit-ts <input.vs> <output.ts> [locale] | format [--check] <input.vs>; kind: fsm is accepted by check/format".to_owned()
 }
 
 #[cfg(test)]

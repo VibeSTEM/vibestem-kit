@@ -1,6 +1,6 @@
 [package]
 name = "vibestem-dslc"
-description = "Command-line compiler and formatter for .pa DSL documents"
+description = "Command-line compiler and formatter for .vs DSL documents"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

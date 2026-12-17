@@ -120,7 +120,7 @@ fn emit_message(
     locale: &str,
 ) -> Result<(), Diagnostics> {
     let mut node = BytesStart::new("message");
-    // Qt 的 ID 在整个 TS 中唯一，.pa 的 ID 只在 context 内唯一。
+    // Qt 的 ID 在整个 TS 中唯一，.vs 的 ID 只在 context 内唯一。
     // 为 qtTrId 限定命名空间，同时保持 context + source 查找语义。
     let qualified_id = qualified_id(message);
     node.push_attribute(("id", qualified_id.as_str()));
