@@ -1,0 +1,15 @@
+[package]
+name = "vibestem-dslc"
+description = "Command-line compiler and formatter for .pa DSL documents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+vibestem-dsl-core = { path = "../vibestem-dsl-core" }
+
+[lints]
+workspace = true
