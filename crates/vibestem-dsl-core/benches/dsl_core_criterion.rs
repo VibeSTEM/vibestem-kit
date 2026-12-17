@@ -1,10 +1,10 @@
-//! 测量 `.pa` DSL 解析与格式化的 CPU 基线。
+//! 测量 `.vs` DSL 解析与格式化的 CPU 基线。
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 use vibestem_dsl_core::{format_source, parse};
 
-const SOURCE: &str = include_str!("../tests/fixtures/artifacts.pa");
+const SOURCE: &str = include_str!("../tests/fixtures/artifacts.vs");
 
 fn benchmark_dsl_core(criterion: &mut Criterion) {
     let parsed = match parse(SOURCE) {

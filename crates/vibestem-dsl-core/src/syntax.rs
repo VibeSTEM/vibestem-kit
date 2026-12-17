@@ -37,7 +37,7 @@ pub fn source_kind(source: &str) -> Option<SourceKind> {
     None
 }
 
-/// `.pa` 单个来源允许的最大 UTF-8 字节数。
+/// `.vs` 单个来源允许的最大 UTF-8 字节数。
 pub const MAX_SOURCE_BYTES: usize = 1_048_576;
 pub(crate) const MAX_DECLARATIONS: usize = 16_384;
 

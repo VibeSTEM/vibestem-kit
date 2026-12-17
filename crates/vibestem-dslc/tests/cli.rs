@@ -20,7 +20,7 @@ fn no_arguments_prints_usage_and_exits_two() -> Result<(), Box<dyn std::error::E
 fn check_succeeds_and_fails_with_exit_code_two() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::env::temp_dir().join(format!("vibestem-dslc-e2e-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
-    let ok = dir.join("ok.pa");
+    let ok = dir.join("ok.vs");
     std::fs::write(
         &ok,
         "version: 1\nkind: language\nlanguage: en\nsourcelanguage: en\n\n[App]\ntitle:\n  src: Hi\n  tr: Hi\n",
@@ -30,7 +30,7 @@ fn check_succeeds_and_fails_with_exit_code_two() -> Result<(), Box<dyn std::erro
     let output = dslc().args(["check", ok_str]).output()?;
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 
-    let bad = dir.join("bad.pa");
+    let bad = dir.join("bad.vs");
     std::fs::write(&bad, "version: 1\nkind: language\nlanguage: en\n")?;
     let bad_str = bad.to_str().ok_or("非 UTF-8 路径")?;
     let output = dslc().args(["check", bad_str]).output()?;
@@ -46,7 +46,7 @@ fn formatting_preserves_quotes_and_spaces_for_check_and_emit_ts()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::env::temp_dir().join(format!("vibestem-dslc-round-trip-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
-    let input = dir.join("quoted.pa");
+    let input = dir.join("quoted.vs");
     let before_ts = dir.join("before.ts");
     let after_ts = dir.join("after.ts");
     std::fs::write(
@@ -90,7 +90,7 @@ fn fsm_dispatch_accepts_whitespace_before_the_kind_colon() -> Result<(), Box<dyn
     let dir =
         std::env::temp_dir().join(format!("vibestem-dslc-spaced-kind-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
-    let input = dir.join("spaced-kind.pa");
+    let input = dir.join("spaced-kind.vs");
     std::fs::write(
         &input,
         "version: 1\nkind : fsm\nname: demo-fsm\ninitial: Idle\n\nstates:\n  Idle: active\n  Done: terminal\ntransitions:\n  go:\n    from: Idle\n    on: advance\n    to: Done\n",

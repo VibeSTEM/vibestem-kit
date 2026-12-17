@@ -1,4 +1,4 @@
-//! `.pa` 有限状态机（FSM）声明：schema、校验与格式化（073）。
+//! `.vs` 有限状态机（FSM）声明：schema、校验与格式化（073）。
 //!
 //! FSM 是独立于 language/theme/variables 的文档种类：一个文件一个流程，
 //! 顶层仅允许 `version / kind / name / initial` 与 `states / transitions`
@@ -61,7 +61,7 @@ pub struct FsmDocument {
     pub comments: Vec<String>,
 }
 
-/// 解析 `.pa` 有限状态机（FSM）文档并做静态校验。
+/// 解析 `.vs` 有限状态机（FSM）文档并做静态校验。
 pub fn parse(source: &str) -> Result<FsmDocument, Diagnostics> {
     let (positions, document_pair) = parse_entry(source, Rule::fsm_document)?;
     let source = &positions;

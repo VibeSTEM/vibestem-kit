@@ -46,7 +46,7 @@ pub fn generate_rust_with_generator(document: &FsmDocument, generator: &str) -> 
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "// 有限状态机（FSM）'{}'：由 {generator} 从 .pa 声明确定性生成；",
+        "// 有限状态机（FSM）'{}'：由 {generator} 从 .vs 声明确定性生成；",
         document.name
     );
     out.push_str("// 请勿手工修改。\n");

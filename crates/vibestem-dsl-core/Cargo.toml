@@ -1,6 +1,6 @@
 [package]
 name = "vibestem-dsl-core"
-description = "Parser, validator, formatter, evaluator, and Qt TS / FSM codegen for .pa DSL documents"
+description = "Parser, validator, formatter, evaluator, and Qt TS / FSM codegen for .vs DSL documents"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

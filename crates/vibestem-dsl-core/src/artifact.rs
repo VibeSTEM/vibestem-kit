@@ -22,7 +22,7 @@ pub const MAX_ARTIFACT_SOURCES: usize = 256;
 pub const MAX_ARTIFACT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ARTIFACT_DECLARATIONS: usize = 65_536;
 
-/// 提供给聚合器的逻辑来源 ID 与 UTF-8 `.pa` 内容。
+/// 提供给聚合器的逻辑来源 ID 与 UTF-8 `.vs` 内容。
 #[derive(Debug, Clone, Copy)]
 pub struct ArtifactSource<'a> {
     pub source_id: &'a str,
@@ -205,14 +205,14 @@ impl Display for ArtifactDiagnostics {
 
 impl std::error::Error for ArtifactDiagnostics {}
 
-/// 解析一组 `.pa` 来源并构造确定性快照；任一来源失败时不返回部分快照。
+/// 解析一组 `.vs` 来源并构造确定性快照；任一来源失败时不返回部分快照。
 pub fn parse_artifacts<'a>(
     sources: impl IntoIterator<Item = ArtifactSource<'a>>,
 ) -> Result<ArtifactSnapshot, ArtifactDiagnostics> {
     parse_artifacts_with_default_context(sources, DEFAULT_CONTEXT)
 }
 
-/// 按调用方提供的默认上下文解析一组 `.pa` 来源并构造确定性快照。
+/// 按调用方提供的默认上下文解析一组 `.vs` 来源并构造确定性快照。
 pub fn parse_artifacts_with_default_context<'a>(
     sources: impl IntoIterator<Item = ArtifactSource<'a>>,
     default_context: &str,
