@@ -118,7 +118,7 @@ fn restores_previous_directory_when_publishing_fails() -> Result<(), Box<dyn Err
         fs::rename(from, to)
     };
 
-    assert!(replace_locked(&target, &files("new.txt", b"new"), &mut rename).is_err());
+    assert!(replace_locked(&target, &files("new.txt", b"new"), false, &mut rename).is_err());
     assert!(failed_publish);
     assert_eq!(fs::read(target.join("old.txt"))?, b"old");
     assert!(!target.join("new.txt").exists());
@@ -140,7 +140,7 @@ fn preserves_backup_when_publish_and_restore_both_fail() -> Result<(), Box<dyn E
         fs::rename(from, to)
     };
 
-    let error = match replace_locked(&target, &files("new.txt", b"new"), &mut rename) {
+    let error = match replace_locked(&target, &files("new.txt", b"new"), false, &mut rename) {
         Ok(()) => return Err("injected publish and restore failures were not reported".into()),
         Err(error) => error,
     };
@@ -179,16 +179,21 @@ fn interrupted_publisher() -> crate::Result {
         .ok_or("parent")?
         .join(".vibestem-xtask-locks");
     let _lock = crate::tools::install_lock_in(&locks, "directory-publish")?;
-    replace_locked(&target, &files("first", b"first"), &mut |from, to| {
-        if step == "registered" && from == target {
-            std::process::exit(73);
-        }
-        fs::rename(from, to)?;
-        if (step == "backup" && from == target) || (step == "publish" && to == target) {
-            std::process::exit(73);
-        }
-        Ok(())
-    })
+    replace_locked(
+        &target,
+        &files("first", b"first"),
+        false,
+        &mut |from, to| {
+            if step == "registered" && from == target {
+                std::process::exit(73);
+            }
+            fs::rename(from, to)?;
+            if (step == "backup" && from == target) || (step == "publish" && to == target) {
+                std::process::exit(73);
+            }
+            Ok(())
+        },
+    )
 }
 
 #[test]
@@ -207,12 +212,13 @@ fn interrupted_switch_recovers_before_a_failing_retry() -> crate::Result {
         assert_eq!(target.exists(), step == "publish");
         {
             let _lock = crate::tools::install_lock_in(&locks, "directory-publish")?;
-            let result = replace_locked(&target, &files("next", b"next"), &mut |from, to| {
-                if from.ends_with("new.staging.tree") {
-                    return Err(io::Error::other("retry failed"));
-                }
-                fs::rename(from, to)
-            });
+            let result =
+                replace_locked(&target, &files("next", b"next"), false, &mut |from, to| {
+                    if from.ends_with("new.staging.tree") {
+                        return Err(io::Error::other("retry failed"));
+                    }
+                    fs::rename(from, to)
+                });
             assert!(
                 result
                     .err()

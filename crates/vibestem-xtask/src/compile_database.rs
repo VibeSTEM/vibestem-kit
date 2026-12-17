@@ -124,10 +124,16 @@ fn write_staged(path: &Path, commands: &[CompileCommand]) -> io::Result<()> {
     let parent = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     let parent = parent.unwrap_or_else(|| Path::new("."));
     fs::metadata(parent)?;
+    let bytes = serde_json::to_vec_pretty(commands).map_err(io::Error::other)?;
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
+        && fs::read(path).ok().as_deref() == Some(bytes.as_slice())
+    {
+        return Ok(());
+    }
     let staging = Staging::create(parent, "compile-database")?;
     let candidate = staging.path().join("compile_commands.json");
     let mut output = BufWriter::new(File::create(&candidate)?);
-    serde_json::to_writer_pretty(&mut output, commands).map_err(io::Error::other)?;
+    output.write_all(&bytes)?;
     output.flush()?;
     drop(output);
     fs::rename(candidate, path)
