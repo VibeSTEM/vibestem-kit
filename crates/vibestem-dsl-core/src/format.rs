@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
+use std::fmt::Write;
 
 use crate::{
     DEFAULT_CONTEXT, Diagnostics, Document, Kind, Message, Status, ValueType,
@@ -26,37 +27,51 @@ pub fn format_source_with_default_context(
 
 /// 格式化已校验文档，保留声明顺序和注释；不重新校验手工构造的 AST。
 pub fn format_document(document: &Document) -> String {
-    let mut lines = vec![
-        format!("version: {}", document.version),
-        format!("kind: {}", kind_name(document.kind)),
-    ];
+    let estimated_bytes = 96
+        + document.comments.len() * 48
+        + document.messages.len() * 128
+        + document.values.len() * 48;
+    let mut out = String::with_capacity(estimated_bytes);
+    let _ = writeln!(out, "version: {}", document.version);
+    out.push_str("kind: ");
+    out.push_str(kind_name(document.kind));
+    out.push('\n');
     if let Some(catalog) = document.catalog.as_deref() {
-        lines.push(format!("catalog: {catalog}"));
+        out.push_str("catalog: ");
+        out.push_str(catalog);
+        out.push('\n');
     }
     if let Some(language) = document.language.as_deref() {
-        lines.push(format!("language: {language}"));
+        out.push_str("language: ");
+        out.push_str(language);
+        out.push('\n');
     }
     if document.kind == Kind::Language {
-        lines.push(format!("sourcelanguage: {}", document.source_language));
+        out.push_str("sourcelanguage: ");
+        out.push_str(&document.source_language);
+        out.push('\n');
     }
-    lines.push(String::new());
-    for comment in &document.comments {
-        lines.push(comment.clone());
-    }
+    out.push('\n');
     if !document.comments.is_empty() {
-        lines.push(String::new());
+        for comment in &document.comments {
+            out.push_str(comment);
+            out.push('\n');
+        }
+        out.push('\n');
     }
 
     match document.kind {
-        Kind::Language => format_messages(document, &mut lines),
-        Kind::Theme | Kind::Variables => format_values(document, &mut lines),
+        Kind::Language => format_messages(document, &mut out),
+        Kind::Theme | Kind::Variables => format_values(document, &mut out),
     }
 
-    while lines.last().is_some_and(String::is_empty) {
-        lines.pop();
+    while out.ends_with("\n\n") {
+        out.pop();
     }
-    lines.push(String::new());
-    lines.join("\n")
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
 }
 
 fn kind_name(kind: Kind) -> &'static str {
@@ -67,24 +82,30 @@ fn kind_name(kind: Kind) -> &'static str {
     }
 }
 
-fn format_messages(document: &Document, lines: &mut Vec<String>) {
+fn format_messages(document: &Document, out: &mut String) {
     let messages = ordered_messages(document);
     let mut context: Option<&str> = None;
     for message in messages {
         if context != Some(message.context.as_str()) {
-            ensure_blank(lines);
-            lines.push(format!("[{}]", message.context));
+            ensure_blank(out);
+            out.push('[');
+            out.push_str(&message.context);
+            out.push_str("]\n");
             context = Some(message.context.as_str());
         } else {
-            ensure_blank(lines);
+            ensure_blank(out);
         }
-        lines.push(format!("{}:", render_key(&message.id)));
-        lines.push(format!("  src: {}", render_scalar(&message.source)));
+        write_key(out, &message.id);
+        out.push_str(":\n  src: ");
+        write_scalar(out, &message.source);
+        out.push('\n');
         if let Some(old_source) = message.old_source.as_deref() {
-            lines.push(format!("  oldsrc: {}", render_scalar(old_source)));
+            out.push_str("  oldsrc: ");
+            write_scalar(out, old_source);
+            out.push('\n');
         }
         if message.numerus {
-            lines.push("  numerus: true".to_owned());
+            out.push_str("  numerus: true\n");
         }
         let translation = document
             .language
@@ -93,129 +114,147 @@ fn format_messages(document: &Document, lines: &mut Vec<String>) {
             .or_else(|| message.translations.values().next());
         if let Some(translation) = translation {
             if message.numerus {
-                let forms = translation
-                    .forms
-                    .iter()
-                    .map(|form| render_quoted(form))
-                    .collect::<Vec<_>>();
-                if forms.is_empty() {
-                    lines.push("  tr: \"\"".to_owned());
+                if translation.forms.is_empty() {
+                    out.push_str("  tr: \"\"\n");
                 } else {
-                    lines.push(format!("  tr: [{}]", forms.join(", ")));
+                    out.push_str("  tr: [");
+                    for (index, form) in translation.forms.iter().enumerate() {
+                        if index > 0 {
+                            out.push_str(", ");
+                        }
+                        write_quoted(out, form);
+                    }
+                    out.push_str("]\n");
                 }
             } else {
-                lines.push(format!(
-                    "  tr: {}",
-                    translation
-                        .forms
-                        .first()
-                        .map_or_else(|| "\"\"".to_owned(), |form| render_translation_scalar(form))
-                ));
+                out.push_str("  tr: ");
+                match translation.forms.first() {
+                    Some(form) => write_translation_scalar(out, form),
+                    None => out.push_str("\"\""),
+                }
+                out.push('\n');
             }
         }
         if let Some(status) = message.status {
-            lines.push(format!("  st: {}", status_name(status)));
+            out.push_str("  st: ");
+            out.push_str(status_name(status));
+            out.push('\n');
         }
         if let Some(comment) = message.comment.as_deref() {
-            lines.push(format!("  comment: {}", render_scalar(comment)));
+            out.push_str("  comment: ");
+            write_scalar(out, comment);
+            out.push('\n');
         }
         if let Some(extra) = message.extra.as_deref() {
-            lines.push(format!("  extra: {}", render_scalar(extra)));
+            out.push_str("  extra: ");
+            write_scalar(out, extra);
+            out.push('\n');
         }
     }
 }
 
-fn format_values(document: &Document, lines: &mut Vec<String>) {
-    lines.push("values:".to_owned());
+fn format_values(document: &Document, out: &mut String) {
+    out.push_str("values:\n");
     for value in &document.values {
-        lines.push(format!(
-            "  {}: {} = {}",
-            value.name,
-            value_type_name(&value.value_type),
-            value.expression
-        ));
+        out.push_str("  ");
+        out.push_str(&value.name);
+        out.push_str(": ");
+        out.push_str(value_type_name(&value.value_type));
+        out.push_str(" = ");
+        out.push_str(&value.expression);
+        out.push('\n');
     }
 }
 
 fn ordered_messages(document: &Document) -> Vec<&Message> {
     let mut result = Vec::with_capacity(document.messages.len());
-    let mut seen = BTreeSet::new();
+    let mut seen: HashSet<&str> = HashSet::with_capacity(document.messages.len());
     for key in &document.message_order {
         if let Some(message) = document.messages.get(key)
-            && seen.insert(key)
+            && seen.insert(key.as_str())
         {
             result.push(message);
         }
     }
-    for (key, message) in &document.messages {
-        if seen.insert(key) {
-            result.push(message);
+    if result.len() < document.messages.len() {
+        for (key, message) in &document.messages {
+            if seen.insert(key.as_str()) {
+                result.push(message);
+            }
         }
     }
     result
 }
 
-fn ensure_blank(lines: &mut Vec<String>) {
-    if !lines.last().is_some_and(String::is_empty) {
-        lines.push(String::new());
+fn ensure_blank(out: &mut String) {
+    if !out.is_empty() && !out.ends_with("\n\n") {
+        out.push('\n');
     }
 }
 
-fn render_key(key: &str) -> String {
+fn write_key(out: &mut String, key: &str) {
     if is_bare_key(key) {
-        key.to_owned()
+        out.push_str(key);
     } else {
-        render_quoted(key)
+        write_quoted(out, key);
     }
 }
 
 fn is_bare_key(value: &str) -> bool {
     value.split('.').all(|part| {
-        let mut chars = part.chars();
-        chars
+        let mut bytes = part.bytes();
+        bytes
             .next()
             .is_some_and(|first| first.is_ascii_alphabetic())
-            && chars.all(|character| {
-                character.is_ascii_alphanumeric() || character == '_' || character == '-'
-            })
+            && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
     })
 }
 
-fn render_scalar(value: &str) -> String {
-    if value.is_empty()
-        || value.starts_with([' ', '\t'])
-        || value.ends_with([' ', '\t'])
-        || value.contains(['\\', '"', '\n', '\r', '\t'])
-    {
-        render_quoted(value)
+fn write_scalar(out: &mut String, value: &str) {
+    let bytes = value.as_bytes();
+    let needs_quote = bytes.is_empty()
+        || matches!(bytes[0], b' ' | b'\t')
+        || matches!(bytes[bytes.len() - 1], b' ' | b'\t')
+        || bytes
+            .iter()
+            .any(|byte| matches!(byte, b'\\' | b'"' | b'\n' | b'\r' | b'\t'));
+    if needs_quote {
+        write_quoted(out, value);
     } else {
-        value.to_owned()
+        out.push_str(value);
     }
 }
 
-fn render_translation_scalar(value: &str) -> String {
+fn write_translation_scalar(out: &mut String, value: &str) {
     if value.starts_with('[') {
-        render_quoted(value)
+        write_quoted(out, value);
     } else {
-        render_scalar(value)
+        write_scalar(out, value);
     }
 }
 
-fn render_quoted(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len() + 2);
-    escaped.push('"');
-    for character in value.chars() {
-        match character {
-            '\\' => escaped.push_str("\\\\"),
-            '"' => escaped.push_str("\\\""),
-            '\n' => escaped.push_str("\\n"),
-            '\r' => escaped.push_str("\\r"),
-            '\t' => escaped.push_str("\\t"),
-            other => escaped.push(other),
+fn write_quoted(out: &mut String, value: &str) {
+    out.push('"');
+    let mut start = 0;
+    for (index, byte) in value.bytes().enumerate() {
+        let escape = match byte {
+            b'\\' => "\\\\",
+            b'"' => "\\\"",
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            b'\t' => "\\t",
+            _ => continue,
+        };
+        if start < index {
+            out.push_str(&value[start..index]);
         }
+        out.push_str(escape);
+        start = index + 1;
     }
-    escaped.push('"');
-    escaped
+    if start < value.len() {
+        out.push_str(&value[start..]);
+    }
+    out.push('"');
 }
 
 fn status_name(status: Status) -> &'static str {

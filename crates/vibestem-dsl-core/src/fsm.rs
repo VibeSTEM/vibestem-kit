@@ -12,7 +12,8 @@ mod generate;
 
 pub use generate::{generate_rust, generate_rust_with_generator};
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
 
 use crate::diagnostic::{SourcePositions, push_diagnostic};
 use crate::parser::parse_entry;
@@ -120,7 +121,11 @@ pub fn parse(source: &str) -> Result<FsmDocument, Diagnostics> {
                         source,
                     );
                 } else {
-                    kind = Some(find_text(body, Rule::kind_name).unwrap_or_default());
+                    kind = Some(
+                        find_text(body, Rule::kind_name)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    );
                 }
             }
             Rule::fsm_name => {
@@ -134,8 +139,8 @@ pub fn parse(source: &str) -> Result<FsmDocument, Diagnostics> {
                     );
                 } else {
                     let value = find_text(body, Rule::fsm_kebab).unwrap_or_default();
-                    if is_canonical_kebab(&value) {
-                        name = Some((value, offset));
+                    if is_canonical_kebab(value) {
+                        name = Some((value.to_owned(), offset));
                     } else {
                         push_diagnostic(
                             &mut diagnostics,
@@ -158,7 +163,9 @@ pub fn parse(source: &str) -> Result<FsmDocument, Diagnostics> {
                     );
                 } else {
                     initial = Some((
-                        find_text(body, Rule::fsm_state_name).unwrap_or_default(),
+                        find_text(body, Rule::fsm_state_name)
+                            .unwrap_or_default()
+                            .to_owned(),
                         offset,
                     ));
                 }
@@ -212,12 +219,18 @@ pub fn parse(source: &str) -> Result<FsmDocument, Diagnostics> {
                     );
                     continue;
                 }
-                let fsm_state = find_text(body.clone(), Rule::fsm_state_name).unwrap_or_default();
-                let terminal =
-                    find_text(body, Rule::fsm_state_kind).is_some_and(|value| value == "terminal");
-                if !is_rust_keyword(&fsm_state) {
+                let mut state_name = "";
+                let mut terminal = false;
+                for pair in body.into_inner() {
+                    match pair.as_rule() {
+                        Rule::fsm_state_name => state_name = pair.as_str(),
+                        Rule::fsm_state_kind => terminal = pair.as_str() == "terminal",
+                        _ => {}
+                    }
+                }
+                if !is_rust_keyword(state_name) {
                     states.push(FsmState {
-                        name: fsm_state,
+                        name: state_name.to_owned(),
                         terminal,
                         offset,
                     });
@@ -225,7 +238,7 @@ pub fn parse(source: &str) -> Result<FsmDocument, Diagnostics> {
                     push_diagnostic(
                         &mut diagnostics,
                         "pa.fsm_reserved_name",
-                        format!("state name '{fsm_state}' is a Rust keyword"),
+                        format!("state name '{state_name}' is a Rust keyword"),
                         offset,
                         source,
                     );
@@ -254,7 +267,7 @@ pub fn parse(source: &str) -> Result<FsmDocument, Diagnostics> {
                     continue;
                 }
                 let id = find_text(body, Rule::fsm_kebab).unwrap_or_default();
-                if !is_canonical_kebab(&id) {
+                if !is_canonical_kebab(id) {
                     push_diagnostic(
                         &mut diagnostics,
                         "pa.fsm_invalid_name",
@@ -264,7 +277,7 @@ pub fn parse(source: &str) -> Result<FsmDocument, Diagnostics> {
                     );
                 }
                 current = Some(PartialTransition {
-                    id,
+                    id: id.to_owned(),
                     offset,
                     from: None,
                     on: None,
@@ -283,11 +296,20 @@ pub fn parse(source: &str) -> Result<FsmDocument, Diagnostics> {
                     );
                     continue;
                 };
-                let field = find_text(body.clone(), Rule::fsm_field_name).unwrap_or_default();
-                let value = find_text(body.clone(), Rule::fsm_state_name)
-                    .or_else(|| find_text(body, Rule::fsm_kebab))
-                    .unwrap_or_default();
-                let slot = match field.as_str() {
+                let mut field = "";
+                let mut value = "";
+                for pair in body.into_inner() {
+                    match pair.as_rule() {
+                        Rule::fsm_field_name => field = pair.as_str(),
+                        Rule::fsm_field_value => {
+                            if let Some(inner) = pair.into_inner().next() {
+                                value = inner.as_str();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let slot = match field {
                     "from" => &mut transition.from,
                     "on" => &mut transition.on,
                     "to" => &mut transition.to,
@@ -303,7 +325,7 @@ pub fn parse(source: &str) -> Result<FsmDocument, Diagnostics> {
                         source,
                     );
                 } else {
-                    *slot = Some(value);
+                    *slot = Some(value.to_owned());
                 }
             }
             _ => {}
@@ -342,59 +364,65 @@ pub fn format_source(source: &str) -> Result<String, Diagnostics> {
 
 /// 格式化已校验的 FSM 文档，保持状态与转移的声明顺序。
 pub fn format_document(document: &FsmDocument) -> String {
-    let mut lines = vec![
-        format!("version: {}", document.version),
-        "kind: fsm".to_owned(),
-        format!("name: {}", document.name),
-        format!("initial: {}", document.initial),
-        String::new(),
-    ];
-    for comment in &document.comments {
-        lines.push(comment.clone());
-    }
+    let estimated = 96
+        + document.comments.len() * 48
+        + document.states.len() * 24
+        + document.transitions.len() * 80;
+    let mut out = String::with_capacity(estimated);
+    let _ = writeln!(out, "version: {}", document.version);
+    out.push_str("kind: fsm\nname: ");
+    out.push_str(&document.name);
+    out.push_str("\ninitial: ");
+    out.push_str(&document.initial);
+    out.push_str("\n\n");
     if !document.comments.is_empty() {
-        lines.push(String::new());
+        for comment in &document.comments {
+            out.push_str(comment);
+            out.push('\n');
+        }
+        out.push('\n');
     }
-    lines.push("states:".to_owned());
+    out.push_str("states:\n");
     for fsm_state in &document.states {
-        lines.push(format!(
-            "  {}: {}",
-            fsm_state.name,
-            if fsm_state.terminal {
-                "terminal"
-            } else {
-                "active"
-            }
-        ));
+        out.push_str("  ");
+        out.push_str(&fsm_state.name);
+        out.push_str(if fsm_state.terminal {
+            ": terminal\n"
+        } else {
+            ": active\n"
+        });
     }
-    lines.push("transitions:".to_owned());
+    out.push_str("transitions:\n");
     for transition in &document.transitions {
-        lines.push(format!("  {}:", transition.id));
-        lines.push(format!("    from: {}", transition.from));
-        lines.push(format!("    on: {}", transition.on));
-        lines.push(format!("    to: {}", transition.to));
+        out.push_str("  ");
+        out.push_str(&transition.id);
+        out.push_str(":\n    from: ");
+        out.push_str(&transition.from);
+        out.push_str("\n    on: ");
+        out.push_str(&transition.on);
+        out.push_str("\n    to: ");
+        out.push_str(&transition.to);
+        out.push('\n');
         if let Some(guard) = transition.guard.as_deref() {
-            lines.push(format!("    guard: {guard}"));
+            out.push_str("    guard: ");
+            out.push_str(guard);
+            out.push('\n');
         }
     }
-    lines.push(String::new());
-    lines.join("\n")
+    out
 }
 
 /// FSM 名称 / 事件 / guard 共用的 kebab → UpperCamel 转换。
 pub fn upper_camel_case(kebab: &str) -> String {
-    kebab
-        .split('-')
-        .map(|segment| {
-            let mut characters = segment.chars();
-            characters
-                .next()
-                .map(|first| first.to_ascii_uppercase())
-                .into_iter()
-                .chain(characters)
-                .collect::<String>()
-        })
-        .collect()
+    let mut out = String::with_capacity(kebab.len());
+    for segment in kebab.split('-') {
+        let mut characters = segment.chars();
+        if let Some(first) = characters.next() {
+            out.push(first.to_ascii_uppercase());
+            out.push_str(characters.as_str());
+        }
+    }
+    out
 }
 
 /// FSM 名称 → 生成模块 / 输出文件名的 snake_case。
@@ -522,11 +550,10 @@ fn validate_document(
         );
     }
 
-    let state_index: BTreeMap<&str, usize> = states
-        .iter()
-        .enumerate()
-        .map(|(index, fsm_state)| (fsm_state.name.as_str(), index))
-        .collect();
+    let mut state_index: HashMap<&str, usize> = HashMap::with_capacity(states.len());
+    for (index, fsm_state) in states.iter().enumerate() {
+        state_index.insert(fsm_state.name.as_str(), index);
+    }
     for (index, fsm_state) in states.iter().enumerate() {
         if state_index
             .get(fsm_state.name.as_str())
@@ -542,8 +569,8 @@ fn validate_document(
         }
     }
 
-    let mut seen_transitions: BTreeSet<&str> = BTreeSet::new();
-    let mut edges: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let mut seen_transitions: HashSet<&str> = HashSet::with_capacity(transitions.len());
+    let mut edges: HashMap<(&str, &str), usize> = HashMap::with_capacity(transitions.len());
     for (index, transition) in transitions.iter().enumerate() {
         if !seen_transitions.insert(transition.id.as_str()) {
             push_diagnostic(
@@ -669,11 +696,9 @@ fn validate_document(
         return;
     };
 
-    let reachable = reachable_from(initial_index, states.len(), |index| {
-        adjacency[index].clone()
-    });
-    for fsm_state in states {
-        if !reachable[state_index[fsm_state.name.as_str()]] {
+    let reachable = reachable_from(initial_index, &adjacency);
+    for (index, fsm_state) in states.iter().enumerate() {
+        if !reachable[index] {
             push_diagnostic(
                 diagnostics,
                 "pa.fsm_unreachable_state",
@@ -684,8 +709,8 @@ fn validate_document(
         }
     }
     let reaching_terminal = terminal_closure(states, &adjacency);
-    for fsm_state in states {
-        if !fsm_state.terminal && !reaching_terminal[state_index[fsm_state.name.as_str()]] {
+    for (index, fsm_state) in states.iter().enumerate() {
+        if !fsm_state.terminal && !reaching_terminal[index] {
             push_diagnostic(
                 diagnostics,
                 "pa.fsm_no_terminal_path",
@@ -697,7 +722,7 @@ fn validate_document(
                 source,
             );
         }
-        if !fsm_state.terminal && adjacency[state_index[fsm_state.name.as_str()]].is_empty() {
+        if !fsm_state.terminal && adjacency[index].is_empty() {
             push_diagnostic(
                 diagnostics,
                 "pa.fsm_dead_state",
@@ -720,8 +745,8 @@ fn validate_event_and_guard_names(
     transitions: &[FsmTransition],
 ) {
     // 事件与 guard 生成两个独立枚举：同名变体不构成冲突，按种类分表检查。
-    let mut seen_events: BTreeMap<String, String> = BTreeMap::new();
-    let mut seen_guards: BTreeMap<String, String> = BTreeMap::new();
+    let mut seen_events: HashMap<String, &str> = HashMap::new();
+    let mut seen_guards: HashMap<String, &str> = HashMap::new();
     for transition in transitions {
         for (value, label, seen) in [
             (transition.on.as_str(), "event", &mut seen_events),
@@ -755,22 +780,30 @@ fn validate_event_and_guard_names(
                 );
                 continue;
             }
-            if let Some(previous) = seen.insert(converted.clone(), value.to_owned())
-                && previous != value
-            {
-                push_diagnostic(
-                    diagnostics,
-                    "pa.fsm_name_collision",
-                    format!("{label} '{value}' and '{previous}' both convert to '{converted}'"),
-                    transition.offset,
-                    source,
-                );
+            if let Some(&previous) = seen.get(&converted) {
+                if previous != value {
+                    push_diagnostic(
+                        diagnostics,
+                        "pa.fsm_name_collision",
+                        format!("{label} '{value}' and '{previous}' both convert to '{converted}'"),
+                        transition.offset,
+                        source,
+                    );
+                }
+            } else {
+                seen.insert(converted, value);
             }
         }
     }
 }
 
 fn terminal_closure(states: &[FsmState], adjacency: &[Vec<usize>]) -> Vec<bool> {
+    let mut reverse = vec![Vec::new(); states.len()];
+    for (from, targets) in adjacency.iter().enumerate() {
+        for &to in targets {
+            reverse[to].push(from);
+        }
+    }
     let mut reaching = vec![false; states.len()];
     let mut stack: Vec<usize> = states
         .iter()
@@ -782,11 +815,10 @@ fn terminal_closure(states: &[FsmState], adjacency: &[Vec<usize>]) -> Vec<bool> 
         reaching[index] = true;
     }
     while let Some(index) = stack.pop() {
-        // 反向传播：所有能到达 index 的前驱同样能到达终态。
-        for (candidate, edges) in adjacency.iter().enumerate() {
-            if edges.contains(&index) && !reaching[candidate] {
-                reaching[candidate] = true;
-                stack.push(candidate);
+        for &predecessor in &reverse[index] {
+            if !reaching[predecessor] {
+                reaching[predecessor] = true;
+                stack.push(predecessor);
             }
         }
     }
@@ -794,12 +826,12 @@ fn terminal_closure(states: &[FsmState], adjacency: &[Vec<usize>]) -> Vec<bool> 
 }
 
 /// 从 `start` 出发沿邻接表可达的状态集合；遍历次序不影响结果。
-fn reachable_from(start: usize, total: usize, edges_of: impl Fn(usize) -> Vec<usize>) -> Vec<bool> {
-    let mut seen = vec![false; total];
+fn reachable_from(start: usize, adjacency: &[Vec<usize>]) -> Vec<bool> {
+    let mut seen = vec![false; adjacency.len()];
     let mut queue = vec![start];
     seen[start] = true;
     while let Some(index) = queue.pop() {
-        for next in edges_of(index) {
+        for &next in &adjacency[index] {
             if !seen[next] {
                 seen[next] = true;
                 queue.push(next);
@@ -835,9 +867,9 @@ fn is_rust_keyword(value: &str) -> bool {
     RUST_KEYWORDS.contains(&value)
 }
 
-fn find_text(body: pest::iterators::Pair<'_, Rule>, rule: Rule) -> Option<String> {
+fn find_text<'i>(body: pest::iterators::Pair<'i, Rule>, rule: Rule) -> Option<&'i str> {
     if body.as_rule() == rule {
-        return Some(body.as_str().to_owned());
+        return Some(body.as_str());
     }
     body.into_inner().find_map(|pair| find_text(pair, rule))
 }

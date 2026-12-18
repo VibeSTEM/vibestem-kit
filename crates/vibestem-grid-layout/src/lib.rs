@@ -206,6 +206,57 @@ impl std::fmt::Display for GridLayoutError {
 
 impl std::error::Error for GridLayoutError {}
 
+/// 快速查询网格线索引：小网格用栈上位掩码（零分配），大网格退回位数组。
+enum RuleSet {
+    Empty,
+    Inline(u64),
+    Heap(Vec<bool>),
+}
+
+impl RuleSet {
+    fn from_rules(rules: &[usize], max_index: usize) -> Result<Self, GridLayoutError> {
+        if rules.is_empty() {
+            return Ok(Self::Empty);
+        }
+        if max_index < 64 {
+            let mut bits = 0u64;
+            for &rule in rules {
+                if rule > max_index {
+                    return Err(GridLayoutError::RuleOutOfBounds);
+                }
+                bits |= 1u64 << rule;
+            }
+            Ok(Self::Inline(bits))
+        } else {
+            let mut flags = vec![false; max_index + 1];
+            for &rule in rules {
+                if rule > max_index {
+                    return Err(GridLayoutError::RuleOutOfBounds);
+                }
+                flags[rule] = true;
+            }
+            Ok(Self::Heap(flags))
+        }
+    }
+
+    #[inline]
+    fn contains(&self, index: usize) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::Inline(bits) => (bits & (1u64 << index)) != 0,
+            Self::Heap(flags) => flags[index],
+        }
+    }
+
+    fn count_hint(&self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::Inline(bits) => bits.count_ones() as usize,
+            Self::Heap(flags) => flags.iter().filter(|&&flag| flag).count(),
+        }
+    }
+}
+
 /// 根据已测量的行和网格规则计算列轨道、基线、单元格位置及网格线坐标。
 ///
 /// `rows` 中各单元格的宽度、基线上下距离以及 `spec` 中的长度必须使用同一布局单位。
@@ -256,39 +307,52 @@ pub fn layout_grid(rows: &[GridRow], spec: &GridSpec) -> Result<GridLayout, Grid
             .iter()
             .flatten()
             .any(|value| !valid(*value))
-        || rows.iter().any(|row| match row {
-            GridRow::Cells(cells) => cells.iter().any(|cell| !valid_cell(cell)),
-            GridRow::Full(cell) => !valid_cell(cell),
-        })
     {
         return Err(GridLayoutError::InvalidMetric);
     }
 
-    let columns_count = rows
-        .iter()
-        .map(|row| match row {
-            GridRow::Cells(cells) => cells.len(),
-            GridRow::Full(_) => 0,
-        })
-        .max()
-        .unwrap_or(0)
-        .max(spec.column_widths.len());
-    if spec.vertical_rules.iter().any(|rule| *rule > columns_count)
-        || spec.horizontal_rules.iter().any(|rule| *rule > rows.len())
-    {
-        return Err(GridLayoutError::RuleOutOfBounds);
+    let mut columns_count = spec.column_widths.len();
+    for row in rows {
+        match row {
+            GridRow::Cells(cells) => {
+                if cells.len() > columns_count {
+                    columns_count = cells.len();
+                }
+                for cell in cells {
+                    if !valid_cell(cell) {
+                        return Err(GridLayoutError::InvalidMetric);
+                    }
+                }
+            }
+            GridRow::Full(cell) => {
+                if !valid_cell(cell) {
+                    return Err(GridLayoutError::InvalidMetric);
+                }
+            }
+        }
     }
+
+    let vertical_rules = RuleSet::from_rules(&spec.vertical_rules, columns_count)?;
+    let horizontal_rules = RuleSet::from_rules(&spec.horizontal_rules, rows.len())?;
 
     let mut widths = vec![0.0_f64; columns_count];
     let mut heights = vec![(spec.minimum_row_ascent, spec.minimum_row_descent); rows.len()];
     for (row_index, row) in rows.iter().enumerate() {
         match row {
             GridRow::Cells(cells) => {
+                let (mut ascent, mut descent) = heights[row_index];
                 for (column, cell) in cells.iter().enumerate() {
-                    widths[column] = widths[column].max(cell.width.max(0.0));
-                    heights[row_index].0 = heights[row_index].0.max(cell.ascent);
-                    heights[row_index].1 = heights[row_index].1.max(cell.descent);
+                    if cell.width > widths[column] {
+                        widths[column] = cell.width;
+                    }
+                    if cell.ascent > ascent {
+                        ascent = cell.ascent;
+                    }
+                    if cell.descent > descent {
+                        descent = cell.descent;
+                    }
                 }
+                heights[row_index] = (ascent, descent);
             }
             GridRow::Full(cell) => {
                 heights[row_index].0 = heights[row_index].0.max(cell.ascent);
@@ -296,50 +360,40 @@ pub fn layout_grid(rows: &[GridRow], spec: &GridSpec) -> Result<GridLayout, Grid
             }
         }
     }
-    let mut row_frames = Vec::with_capacity(rows.len());
-    for (index, _) in rows.iter().enumerate() {
-        row_frames.push(match spec.row_spacing {
-            Some(spacing) => Some(calculate_row_frame(
-                spec.base_row_ascent,
-                spec.base_row_descent,
-                spec.base_row_leading,
-                heights[index].0,
-                heights[index].1,
-                spacing,
-            )?),
-            None => None,
-        });
-    }
-    let has_resolved_widths = spec.column_widths.iter().any(Option::is_some);
+    let mut has_resolved_widths = false;
     for (index, width) in spec.column_widths.iter().enumerate() {
         if let Some(width) = width {
+            has_resolved_widths = true;
             widths[index] = *width;
         }
     }
 
     let mut columns = Vec::with_capacity(columns_count);
-    let mut vertical_rule_positions = Vec::new();
+    let mut vertical_rule_positions = Vec::with_capacity(vertical_rules.count_hint());
+    let half_column_gap = spec.column_gap / 2.0;
     let mut x = 0.0;
     for column in 0..=columns_count {
-        if spec.vertical_rules.contains(&column) {
-            vertical_rule_positions.push(x + spec.column_gap / 2.0);
+        if vertical_rules.contains(column) {
+            vertical_rule_positions.push(x + half_column_gap);
             x += spec.column_gap;
         } else if column > 0 && column < columns_count {
             x += spec.column_gap;
         }
-        if let Some(width) = widths.get(column) {
-            columns.push((x, *width));
+        if let Some(&width) = widths.get(column) {
+            columns.push((x, width));
             x += width;
         }
     }
     let mut total_width = x;
-    let mut content_overflow = rows.iter().any(|row| match row {
-        GridRow::Cells(cells) => cells
-            .iter()
-            .enumerate()
-            .any(|(column, cell)| cell.width > widths[column]),
-        GridRow::Full(_) => false,
-    });
+    // 无精确列宽时 widths[column] 已是各列最大宽度（下限 0），单元格不可能溢出列轨道。
+    let mut content_overflow = has_resolved_widths
+        && rows.iter().any(|row| match row {
+            GridRow::Cells(cells) => cells
+                .iter()
+                .enumerate()
+                .any(|(column, cell)| cell.width > widths[column]),
+            GridRow::Full(_) => false,
+        });
     for row in rows {
         if let GridRow::Full(cell) = row
             && cell.width > total_width
@@ -352,35 +406,51 @@ pub fn layout_grid(rows: &[GridRow], spec: &GridSpec) -> Result<GridLayout, Grid
         }
     }
     if !has_resolved_widths
-        && spec.vertical_rules.contains(&columns_count)
+        && vertical_rules.contains(columns_count)
         && let Some(right_rule) = vertical_rule_positions.last_mut()
     {
-        *right_rule = total_width - spec.column_gap / 2.0;
+        *right_rule = total_width - half_column_gap;
     }
 
-    let mut y = if spec.horizontal_rules.contains(&0) {
-        spec.row_gap
-    } else {
-        0.0
-    };
-    let mut horizontal_rule_positions = Vec::new();
-    if rows.is_empty() && spec.horizontal_rules.contains(&0) {
-        horizontal_rule_positions.push(spec.row_gap / 2.0);
+    let half_row_gap = spec.row_gap / 2.0;
+    let has_top_rule = horizontal_rules.contains(0);
+    let mut y = if has_top_rule { spec.row_gap } else { 0.0 };
+    let mut horizontal_rule_positions = Vec::with_capacity(horizontal_rules.count_hint());
+    if rows.is_empty() && has_top_rule {
+        horizontal_rule_positions.push(half_row_gap);
     }
     let mut row_layouts = Vec::with_capacity(rows.len());
+    let mut all_finite = total_width.is_finite()
+        && columns
+            .iter()
+            .all(|(col_x, col_w)| col_x.is_finite() && col_w.is_finite())
+        && vertical_rule_positions
+            .iter()
+            .all(|position| position.is_finite());
+
     for (index, row) in rows.iter().enumerate() {
         if index > 0 {
-            if spec.horizontal_rules.contains(&index) {
-                horizontal_rule_positions.push(y + spec.row_gap / 2.0);
+            if horizontal_rules.contains(index) {
+                let rule_y = y + half_row_gap;
+                all_finite &= rule_y.is_finite();
+                horizontal_rule_positions.push(rule_y);
             }
             y += spec.row_gap;
-        } else if spec.horizontal_rules.contains(&0) {
-            horizontal_rule_positions.push(spec.row_gap / 2.0);
+        } else if has_top_rule {
+            all_finite &= half_row_gap.is_finite();
+            horizontal_rule_positions.push(half_row_gap);
         }
         let (ascent, descent) = heights[index];
-        let resolved = row_frames[index];
-        let (row_height, row_baseline, row_ascent, row_descent, content_overflow, clip_content) =
-            if let Some(frame) = resolved {
+        let (row_height, row_baseline, row_ascent, row_descent, row_overflow, clip_content) =
+            if let Some(spacing) = spec.row_spacing {
+                let frame = calculate_row_frame(
+                    spec.base_row_ascent,
+                    spec.base_row_descent,
+                    spec.base_row_leading,
+                    ascent,
+                    descent,
+                    spacing,
+                )?;
                 (
                     frame.height,
                     frame.baseline,
@@ -393,18 +463,13 @@ pub fn layout_grid(rows: &[GridRow], spec: &GridSpec) -> Result<GridLayout, Grid
                 (ascent + descent, ascent, ascent, descent, false, false)
             };
         let baseline = y + row_baseline;
-        let mut layout = RowLayout {
-            top: y,
-            baseline,
-            ascent: row_ascent,
-            descent: row_descent,
-            content_overflow,
-            clip_content,
-            cells: Vec::new(),
-            full: None,
-        };
-        match row {
+        all_finite &= y.is_finite()
+            && baseline.is_finite()
+            && row_ascent.is_finite()
+            && row_descent.is_finite();
+        let (cells_out, full_out) = match row {
             GridRow::Cells(cells) => {
+                let mut positioned = Vec::with_capacity(cells.len());
                 for (column, cell) in cells.iter().enumerate() {
                     let (column_x, column_width) = columns[column];
                     let alignment = spec
@@ -413,23 +478,41 @@ pub fn layout_grid(rows: &[GridRow], spec: &GridSpec) -> Result<GridLayout, Grid
                         .copied()
                         .unwrap_or(HorizontalAlignment::Center);
                     let offset = horizontal_alignment_offset(column_width, cell.width, alignment);
-                    layout.cells.push(CellPosition {
-                        x: column_x + offset,
+                    let cell_x = column_x + offset;
+                    all_finite &= cell_x.is_finite();
+                    positioned.push(CellPosition {
+                        x: cell_x,
                         baseline,
                     });
                 }
+                (positioned, None)
             }
-            GridRow::Full(_) => layout.full = Some(CellPosition { x: 0.0, baseline }),
-        }
-        row_layouts.push(layout);
+            GridRow::Full(_) => (Vec::new(), Some(CellPosition { x: 0.0, baseline })),
+        };
+        row_layouts.push(RowLayout {
+            top: y,
+            baseline,
+            ascent: row_ascent,
+            descent: row_descent,
+            content_overflow: row_overflow,
+            clip_content,
+            cells: cells_out,
+            full: full_out,
+        });
         y += row_height;
     }
-    if !rows.is_empty() && spec.horizontal_rules.contains(&rows.len()) {
-        horizontal_rule_positions.push(y + spec.row_gap / 2.0);
+    if !rows.is_empty() && horizontal_rules.contains(rows.len()) {
+        let rule_y = y + half_row_gap;
+        all_finite &= rule_y.is_finite();
+        horizontal_rule_positions.push(rule_y);
         y += spec.row_gap;
     }
+    all_finite &= y.is_finite();
+    if !all_finite {
+        return Err(GridLayoutError::NonFiniteResult);
+    }
 
-    let grid = GridLayout {
+    Ok(GridLayout {
         width: total_width,
         height: y,
         columns,
@@ -437,39 +520,7 @@ pub fn layout_grid(rows: &[GridRow], spec: &GridSpec) -> Result<GridLayout, Grid
         vertical_rule_positions,
         horizontal_rule_positions,
         content_overflow,
-    };
-    let finite = |value: f64| value.is_finite();
-    if !finite(grid.width)
-        || !finite(grid.height)
-        || grid
-            .columns
-            .iter()
-            .any(|(x, width)| !finite(*x) || !finite(*width))
-        || grid.rows.iter().any(|row| {
-            !finite(row.top)
-                || !finite(row.baseline)
-                || !finite(row.ascent)
-                || !finite(row.descent)
-                || row
-                    .cells
-                    .iter()
-                    .any(|cell| !finite(cell.x) || !finite(cell.baseline))
-                || row
-                    .full
-                    .is_some_and(|cell| !finite(cell.x) || !finite(cell.baseline))
-        })
-        || grid
-            .vertical_rule_positions
-            .iter()
-            .any(|position| !finite(*position))
-        || grid
-            .horizontal_rule_positions
-            .iter()
-            .any(|position| !finite(*position))
-    {
-        return Err(GridLayoutError::NonFiniteResult);
-    }
-    Ok(grid)
+    })
 }
 
 /// 使用共享策略为正文行或网格行计算行框。

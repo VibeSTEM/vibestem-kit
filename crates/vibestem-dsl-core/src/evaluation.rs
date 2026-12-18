@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::diagnostic::{SourcePositions, push_diagnostic_span};
 use crate::parser::decode_escape;
@@ -99,9 +99,12 @@ fn evaluate_for_kind(
         .map(|(index, variable)| (variable.name.as_str(), index))
         .collect();
     let mut expressions = Vec::with_capacity(document.values.len());
-    let mut dependencies = Vec::with_capacity(document.values.len());
+    let mut dependents = vec![Vec::new(); document.values.len()];
+    let mut indegree = vec![0usize; document.values.len()];
+    let mut refs_buf = Vec::new();
+    let mut unique_deps = Vec::new();
 
-    for variable in &document.values {
+    for (index, variable) in document.values.iter().enumerate() {
         let expression = match variable.value_type {
             ValueType::Bool => parse_bool_literal(variable, source, &mut diagnostics),
             ValueType::String => parse_string_literal(variable, source, &mut diagnostics),
@@ -125,43 +128,35 @@ fn evaluate_for_kind(
                 }
             }
         };
-        let refs = expression.as_ref().map_or_else(Vec::new, Expr::references);
-        for (name, start, end) in &refs {
-            if !names.contains_key(name.as_str()) {
-                push_variable_error(
-                    &mut diagnostics,
-                    "variables.unknown_reference",
-                    format!("unknown variable '{name}'"),
-                    variable,
-                    *start,
-                    *end,
-                    source,
-                );
+        refs_buf.clear();
+        unique_deps.clear();
+        if let Some(expr) = expression.as_ref() {
+            expr.collect_references(&mut refs_buf);
+            for &(name, start, end) in &refs_buf {
+                if let Some(&dependency) = names.get(name) {
+                    if !unique_deps.contains(&dependency) {
+                        unique_deps.push(dependency);
+                        indegree[index] += 1;
+                        dependents[dependency].push(index);
+                    }
+                } else {
+                    push_variable_error(
+                        &mut diagnostics,
+                        "variables.unknown_reference",
+                        format!("unknown variable '{name}'"),
+                        variable,
+                        start,
+                        end,
+                        source,
+                    );
+                }
             }
         }
         expressions.push(expression);
-        dependencies.push(
-            refs.into_iter()
-                .map(|(name, _, _)| name)
-                .collect::<HashSet<_>>(),
-        );
     }
 
     if !diagnostics.is_empty() {
         return Err(Diagnostics { diagnostics });
-    }
-
-    let mut dependents = vec![Vec::new(); document.values.len()];
-    let mut indegree = vec![0usize; document.values.len()];
-    for (index, refs) in dependencies.iter().enumerate() {
-        let mut unique = BTreeSet::new();
-        for name in refs {
-            let dependency = names[name.as_str()];
-            if unique.insert(dependency) {
-                indegree[index] += 1;
-                dependents[dependency].push(index);
-            }
-        }
     }
 
     let mut ready = BTreeSet::new();
@@ -285,11 +280,11 @@ fn evaluate_for_kind(
     }
 }
 
-fn parse_bool_literal(
-    variable: &crate::Variable,
+fn parse_bool_literal<'a>(
+    variable: &'a crate::Variable,
     source: &SourcePositions<'_>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<Expr> {
+) -> Option<Expr<'a>> {
     let literal = match variable.expression.trim() {
         "true" => EvaluatedValue::Bool(true),
         "false" => EvaluatedValue::Bool(false),
@@ -309,20 +304,20 @@ fn parse_bool_literal(
     Some(Expr::Literal(literal, 0, variable.expression.len()))
 }
 
-fn parse_string_literal(
-    variable: &crate::Variable,
+fn parse_string_literal<'a>(
+    variable: &'a crate::Variable,
     source: &SourcePositions<'_>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<Expr> {
+) -> Option<Expr<'a>> {
     decode_literal(&variable.expression, variable, source, diagnostics)
         .map(|value| Expr::Literal(EvaluatedValue::String(value), 0, variable.expression.len()))
 }
 
-fn parse_resource_literal(
-    variable: &crate::Variable,
+fn parse_resource_literal<'a>(
+    variable: &'a crate::Variable,
     source: &SourcePositions<'_>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<Expr> {
+) -> Option<Expr<'a>> {
     let value = decode_literal(&variable.expression, variable, source, diagnostics)?;
     if value.trim().is_empty() {
         push_variable_error(
@@ -368,6 +363,9 @@ fn decode_literal(
     } else {
         (trimmed, leading_whitespace)
     };
+    if !raw.as_bytes().contains(&b'\\') && !raw.as_bytes().contains(&b'"') {
+        return Some(raw.to_owned());
+    }
     let mut result = String::with_capacity(raw.len());
     let mut chars = raw.char_indices();
     while let Some((offset, character)) = chars.next() {
@@ -450,9 +448,9 @@ fn push_variable_error(
 }
 
 #[derive(Debug, Clone)]
-enum Expr {
+enum Expr<'a> {
     Literal(EvaluatedValue, usize, usize),
-    Reference(String, usize, usize),
+    Reference(&'a str, usize, usize),
     UnaryMinus(Box<Self>, usize, usize),
     Add(Box<Self>, Box<Self>, usize, usize),
     Subtract(Box<Self>, Box<Self>, usize, usize),
@@ -460,17 +458,11 @@ enum Expr {
     Divide(Box<Self>, Box<Self>, usize, usize),
 }
 
-impl Expr {
-    fn references(&self) -> Vec<(String, usize, usize)> {
-        let mut result = Vec::new();
-        self.collect_references(&mut result);
-        result
-    }
-
-    fn collect_references(&self, output: &mut Vec<(String, usize, usize)>) {
+impl<'a> Expr<'a> {
+    fn collect_references(&self, output: &mut Vec<(&'a str, usize, usize)>) {
         match self {
             Self::Literal(..) => {}
-            Self::Reference(name, start, end) => output.push((name.clone(), *start, *end)),
+            Self::Reference(name, start, end) => output.push((name, *start, *end)),
             Self::UnaryMinus(value, ..) => value.collect_references(output),
             Self::Add(left, right, ..)
             | Self::Subtract(left, right, ..)
@@ -492,7 +484,7 @@ struct Evaluator<'a> {
 }
 
 impl Evaluator<'_> {
-    fn evaluate(&mut self, expression: &Expr, depth: usize) -> Option<EvaluatedValue> {
+    fn evaluate(&mut self, expression: &Expr<'_>, depth: usize) -> Option<EvaluatedValue> {
         if depth > MAX_EXPRESSION_DEPTH {
             push_variable_error(
                 self.diagnostics,
@@ -516,7 +508,7 @@ impl Evaluator<'_> {
         *self.operations = (*self.operations).saturating_add(1);
         match expression {
             Expr::Literal(value, ..) => Some(value.clone()),
-            Expr::Reference(name, start, end) => self.variables.get(name).cloned().or_else(|| {
+            Expr::Reference(name, start, end) => self.variables.get(*name).cloned().or_else(|| {
                 push_variable_error(
                     self.diagnostics,
                     "variables.dependency_failed",
@@ -564,8 +556,8 @@ impl Evaluator<'_> {
 
     fn numeric_binary(
         &mut self,
-        left: &Expr,
-        right: &Expr,
+        left: &Expr<'_>,
+        right: &Expr<'_>,
         depth: usize,
         start: usize,
         end: usize,
@@ -687,7 +679,7 @@ enum NumericOp {
     Divide,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TokenKind {
     Number,
     Name,
@@ -699,10 +691,10 @@ enum TokenKind {
     RightParen,
 }
 
-#[derive(Debug, Clone)]
-struct Token {
+#[derive(Debug, Clone, Copy)]
+struct Token<'a> {
     kind: TokenKind,
-    text: String,
+    text: &'a str,
     start: usize,
     end: usize,
 }
@@ -715,7 +707,7 @@ struct ParseError {
 
 struct ExpressionParser<'a> {
     source: &'a str,
-    tokens: Vec<Token>,
+    tokens: Vec<Token<'a>>,
     cursor: usize,
     recursion: usize,
     operators: usize,
@@ -732,7 +724,7 @@ impl<'a> ExpressionParser<'a> {
         }
     }
 
-    fn parse(&mut self) -> Result<Expr, ParseError> {
+    fn parse(&mut self) -> Result<Expr<'a>, ParseError> {
         self.tokens = tokenize(self.source)?;
         if self.tokens.is_empty() {
             return Err(ParseError {
@@ -752,7 +744,7 @@ impl<'a> ExpressionParser<'a> {
         Ok(expression)
     }
 
-    fn parse_precedence(&mut self, minimum: u8) -> Result<Expr, ParseError> {
+    fn parse_precedence(&mut self, minimum: u8) -> Result<Expr<'a>, ParseError> {
         self.recursion += 1;
         if self.recursion > MAX_EXPRESSION_DEPTH {
             self.recursion -= 1;
@@ -763,7 +755,7 @@ impl<'a> ExpressionParser<'a> {
             });
         }
         let mut left = self.parse_prefix()?;
-        while let Some(operator) = self.tokens.get(self.cursor).cloned() {
+        while let Some(operator) = self.tokens.get(self.cursor).copied() {
             let (precedence, operation) = match operator.kind {
                 TokenKind::Plus => (1, NumericOp::Add),
                 TokenKind::Minus => (1, NumericOp::Subtract),
@@ -799,11 +791,11 @@ impl<'a> ExpressionParser<'a> {
         Ok(left)
     }
 
-    fn parse_prefix(&mut self) -> Result<Expr, ParseError> {
+    fn parse_prefix(&mut self) -> Result<Expr<'a>, ParseError> {
         let token = self
             .tokens
             .get(self.cursor)
-            .cloned()
+            .copied()
             .ok_or_else(|| ParseError {
                 message: "expected a value".to_owned(),
                 start: self.source.len(),
@@ -890,7 +882,7 @@ impl<'a> ExpressionParser<'a> {
         }
     }
 
-    fn count_operator(&mut self, token: &Token) -> Result<(), ParseError> {
+    fn count_operator(&mut self, token: &Token<'_>) -> Result<(), ParseError> {
         self.operators += 1;
         if self.operators > MAX_EXPRESSION_OPERATORS {
             return Err(ParseError {
@@ -905,7 +897,7 @@ impl<'a> ExpressionParser<'a> {
     }
 }
 
-fn tokenize(source: &str) -> Result<Vec<Token>, ParseError> {
+fn tokenize(source: &str) -> Result<Vec<Token<'_>>, ParseError> {
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();
     let mut cursor = 0;
@@ -930,7 +922,7 @@ fn tokenize(source: &str) -> Result<Vec<Token>, ParseError> {
                 cursor = scan_number(bytes, cursor)?;
                 tokens.push(Token {
                     kind: TokenKind::Number,
-                    text: source[start..cursor].to_owned(),
+                    text: &source[start..cursor],
                     start,
                     end: cursor,
                 });
@@ -946,7 +938,7 @@ fn tokenize(source: &str) -> Result<Vec<Token>, ParseError> {
                 }
                 tokens.push(Token {
                     kind: TokenKind::Name,
-                    text: source[start..cursor].to_owned(),
+                    text: &source[start..cursor],
                     start,
                     end: cursor,
                 });
@@ -965,7 +957,7 @@ fn tokenize(source: &str) -> Result<Vec<Token>, ParseError> {
         cursor += 1;
         tokens.push(Token {
             kind,
-            text: source[start..cursor].to_owned(),
+            text: &source[start..cursor],
             start,
             end: cursor,
         });
@@ -1032,7 +1024,7 @@ fn has_whitespace_around(source: &str, start: usize, end: usize) -> bool {
             .is_some_and(char::is_whitespace)
 }
 
-fn expr_start(expression: &Expr) -> usize {
+fn expr_start(expression: &Expr<'_>) -> usize {
     match expression {
         Expr::Literal(_, start, _)
         | Expr::Reference(_, start, _)
@@ -1044,7 +1036,7 @@ fn expr_start(expression: &Expr) -> usize {
     }
 }
 
-fn expr_end(expression: &Expr) -> usize {
+fn expr_end(expression: &Expr<'_>) -> usize {
     match expression {
         Expr::Literal(_, _, end)
         | Expr::Reference(_, _, end)

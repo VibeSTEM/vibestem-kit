@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Thin workspace runner binary for vibestem-kit backed by vibestem-xtask"
+description = "Thin workspace runner binary for vibestem-kit backed by yuki-xtask"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,12 +13,8 @@ default-run = "xtask"
 name = "kit-git-hook"
 path = "../../.githooks/hooks.rs"
 
-[features]
-llvm = ["vibestem-xtask/llvm"]
-qt = ["vibestem-xtask/qt"]
-
 [dependencies]
-vibestem-xtask = { path = "../vibestem-xtask" }
+yuki-xtask = { git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "e286e61151b27d71b84fc888aee8e7a72a40de90", version = "=0.1.0" }
 
 [lints]
 workspace = true

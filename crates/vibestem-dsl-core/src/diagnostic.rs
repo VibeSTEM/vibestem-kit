@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
+use std::cell::OnceCell;
 use std::fmt::{Display, Formatter};
 use std::ops::Deref;
 
@@ -111,16 +112,20 @@ pub(crate) fn push_diagnostic_span(
     });
 }
 
-/// 一次解析共享的位置索引；字符列同时扣除多字节 UTF-8 的额外字节数，
-/// 避免大量诊断反复扫描同一行或文件前缀。
+/// 一次解析共享的位置索引；惰性构建以避免无诊断路径的全量扫描与分配，
+/// 字符列同时扣除多字节 UTF-8 的额外字节数，避免大量诊断反复扫描同一行或文件前缀。
 pub(crate) struct SourcePositions<'a> {
     source: &'a str,
+    index: OnceCell<LineIndex>,
+}
+
+struct LineIndex {
     line_starts: Vec<usize>,
     utf8_corrections: Vec<(usize, usize)>,
 }
 
-impl<'a> SourcePositions<'a> {
-    pub(crate) fn new(source: &'a str) -> Self {
+impl LineIndex {
+    fn new(source: &str) -> Self {
         let mut line_starts = vec![0];
         let mut utf8_corrections = Vec::new();
         let mut extra_bytes = 0;
@@ -134,18 +139,9 @@ impl<'a> SourcePositions<'a> {
             }
         }
         Self {
-            source,
             line_starts,
             utf8_corrections,
         }
-    }
-
-    fn position(&self, offset: usize) -> (usize, usize) {
-        let offset = offset.min(self.source.len());
-        let line_index = self.line_starts.partition_point(|start| *start <= offset) - 1;
-        let line_start = self.line_starts[line_index];
-        let extra_bytes = self.extra_bytes_before(offset) - self.extra_bytes_before(line_start);
-        (line_index + 1, offset - line_start - extra_bytes + 1)
     }
 
     fn extra_bytes_before(&self, offset: usize) -> usize {
@@ -155,6 +151,24 @@ impl<'a> SourcePositions<'a> {
         count
             .checked_sub(1)
             .map_or(0, |index| self.utf8_corrections[index].1)
+    }
+}
+
+impl<'a> SourcePositions<'a> {
+    pub(crate) fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            index: OnceCell::new(),
+        }
+    }
+
+    fn position(&self, offset: usize) -> (usize, usize) {
+        let index = self.index.get_or_init(|| LineIndex::new(self.source));
+        let offset = offset.min(self.source.len());
+        let line_index = index.line_starts.partition_point(|start| *start <= offset) - 1;
+        let line_start = index.line_starts[line_index];
+        let extra_bytes = index.extra_bytes_before(offset) - index.extra_bytes_before(line_start);
+        (line_index + 1, offset - line_start - extra_bytes + 1)
     }
 }
 
