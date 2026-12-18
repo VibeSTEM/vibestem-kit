@@ -10,7 +10,7 @@ use std::string::FromUtf8Error;
 use quick_xml::Writer;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 
-use crate::validation::{normalize_locale, placeholders, valid_locale};
+use crate::validation::{normalize_locale, placeholders_equal, valid_locale};
 use crate::{Diagnostic, Diagnostics, Document, Kind, Message, Status};
 
 fn writer_error(error: std::io::Error) -> Diagnostics {
@@ -41,25 +41,27 @@ pub fn emit_ts(document: &Document, locale: &str) -> Result<String, Diagnostics>
         ));
     }
     let mut diagnostics = Vec::new();
-    let mut qualified_ids = HashSet::new();
+    let mut qualified_ids = HashSet::with_capacity(document.messages.len());
     for message in document.messages.values() {
-        let qualified_id = qualified_id(message);
-        if !qualified_ids.insert(qualified_id.clone()) {
+        let id = qualified_id(message);
+        if qualified_ids.contains(&id) {
             diagnostics.push(Diagnostic {
                 code: "pa.duplicate_ts_id".to_owned(),
-                message: format!("multiple messages produce Qt ID '{qualified_id}'"),
+                message: format!("multiple messages produce Qt ID '{id}'"),
                 start_offset: 0,
                 end_offset: 0,
                 line: 1,
                 column: 1,
             });
+        } else {
+            qualified_ids.insert(id);
         }
         if let Some(translation) = message.translations.get(&locale)
             && message.status != Some(Status::Unfinished)
             && message.status != Some(Status::Vanished)
         {
             for form in &translation.forms {
-                if placeholders(&message.source) != placeholders(form) {
+                if !placeholders_equal(&message.source, form) {
                     diagnostics.push(Diagnostic {
                         code: "pa.placeholder_mismatch".to_owned(),
                         message: format!("message '{}' has different placeholders", message.id),
@@ -76,7 +78,11 @@ pub fn emit_ts(document: &Document, locale: &str) -> Result<String, Diagnostics>
     if !diagnostics.is_empty() {
         return Err(Diagnostics { diagnostics });
     }
-    let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
+    let mut writer = Writer::new_with_indent(
+        Vec::with_capacity(document.messages.len() * 160 + 128),
+        b' ',
+        2,
+    );
     writer
         .write_event(Event::Decl(BytesDecl::new(
             "1.0",
@@ -177,7 +183,11 @@ fn emit_message(
 }
 
 fn qualified_id(message: &Message) -> String {
-    format!("{}.{}", message.context, message.id)
+    let mut id = String::with_capacity(message.context.len() + 1 + message.id.len());
+    id.push_str(&message.context);
+    id.push('.');
+    id.push_str(&message.id);
+    id
 }
 
 fn write_text_element(

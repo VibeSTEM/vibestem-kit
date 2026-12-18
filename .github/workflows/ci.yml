@@ -1,4 +1,4 @@
-# PR 门禁与每周全量诊断：格式、分层依赖检查、Clippy、Git hooks、依赖审计、测试与 Miri。
+# PR 门禁与每周全量诊断：格式、分层依赖检查、Clippy、Git hooks、依赖审计、测试与按需 Miri。
 # main 通过受保护分支 PR 合并，不再重复触发 push CI；纯 Markdown 与根目录 LICENSE 变更直接跳过。
 name: CI
 
@@ -31,6 +31,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
+      rust: ${{ steps.plan.outputs.rust }}
       packages: ${{ steps.plan.outputs.packages }}
       packages_l1: ${{ steps.plan.outputs.packages_l1 }}
       packages_l2: ${{ steps.plan.outputs.packages_l2 }}
@@ -40,7 +41,7 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: ./.github/actions/project-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
       - id: plan
         shell: bash
         env:
@@ -54,6 +55,8 @@ jobs:
           fi
 
   check:
+    needs: scope
+    if: needs.scope.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -66,37 +69,50 @@ jobs:
         with:
           persist-credentials: false
       - id: rust
-        uses: ./.github/actions/project-toolchain
+        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           components: rustfmt
       - id: cache
-        uses: ./.github/actions/rust-deps-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           profile: ci-check
-      - run: cargo format --check
-      - run: cargo lint layering --check
-      - run: cargo hooks check
+      - name: 准备锁定的宿主依赖
+        if: steps.rust.outputs.download-cache-hit != 'true'
+        shell: bash
+        run: |
+          host="$(rustc -vV | awk '/^host: / { print $2 }' | tr -d '\r')"
+          cargo fetch --locked --target "${host:?}"
+      - if: github.ref == 'refs/heads/main'
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
+        with:
+          mode: save
+          save-downloads: "true"
+          downloads-hit: ${{ steps.rust.outputs.download-cache-hit }}
       - id: deny
         if: runner.os == 'Linux'
-        uses: ./.github/actions/cargo-tool-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           tool: cargo-deny
-      - if: runner.os == 'Linux'
-        run: cargo dependency-audit
+      - name: 准备审计工具（远端命中 ${{ steps.deny.outputs.cache-hit == 'true' }}）
+        if: runner.os == 'Linux'
+        run: cargo provision --quality
       - if: runner.os == 'Linux' && github.ref == 'refs/heads/main'
-        uses: ./.github/actions/cargo-tool-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           tool: cargo-deny
           mode: save
           cache-hit: ${{ steps.deny.outputs.cache-hit }}
+      - run: cargo format --check
+      - run: cargo lint layering --check
+      - run: cargo hooks check
+      - if: runner.os == 'Linux'
+        run: cargo dependency-audit
       - if: github.ref == 'refs/heads/main'
-        uses: ./.github/actions/rust-deps-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           profile: ci-check
           mode: save
           cache-hit: ${{ steps.cache.outputs.cache-hit }}
-          save-downloads: "true"
-          downloads-hit: ${{ steps.rust.outputs.download-cache-hit }}
 
   clippy:
     needs: scope
@@ -110,17 +126,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - *checkout
-      - uses: ./.github/actions/project-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           components: clippy
       - id: cache
-        uses: ./.github/actions/rust-deps-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           profile: ci-lint
       - run: cargo lint clippy --package "${{ matrix.package }}" --check
-      # main 全量矩阵中仅由可选依赖较多的工具库发布每个宿主的缓存。
-      - if: github.ref == 'refs/heads/main' && matrix.package == 'vibestem-xtask'
-        uses: ./.github/actions/rust-deps-cache
+      # main 全量矩阵中仅由依赖较多的核心库发布每个宿主的缓存。
+      - if: github.ref == 'refs/heads/main' && matrix.package == 'vibestem-dsl-core'
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           profile: ci-lint
           mode: save
@@ -138,14 +154,14 @@ jobs:
     timeout-minutes: 45
     steps: &tests
       - *checkout
-      - uses: ./.github/actions/project-toolchain
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
       - id: cache
-        uses: ./.github/actions/rust-deps-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           profile: ci-test
       - run: cargo test-rust "${{ matrix.package }}"
-      - if: github.ref == 'refs/heads/main' && matrix.package == 'vibestem-xtask'
-        uses: ./.github/actions/rust-deps-cache
+      - if: github.ref == 'refs/heads/main' && matrix.package == 'vibestem-dsl-core'
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@e286e61151b27d71b84fc888aee8e7a72a40de90
         with:
           profile: ci-test
           mode: save
@@ -169,34 +185,27 @@ jobs:
 
   miri:
     needs: scope
-    if: inputs.full-quality && needs.scope.outputs.miri == 'true'
+    if: needs.scope.outputs.miri == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - *checkout
-      - uses: ./.github/actions/project-toolchain
-      - run: cargo ub-check
-
-  credentials:
-    needs: scope
-    if: inputs.full-quality && contains(fromJSON(needs.scope.outputs.packages), 'vibestem-platform')
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, windows-2025, macos-26]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    steps:
-      - *checkout
-      - uses: ./.github/actions/project-toolchain
-      - run: 'cargo test --locked -p vibestem-platform --features credentials --lib credentials::'
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gnome-keyring dbus-daemon
-          dbus-run-session -- bash -eu -c '
-            printf "%s" ephemeral | gnome-keyring-daemon --unlock --components=secrets
-            cargo test --locked -p vibestem-platform --features credentials --lib credentials::tests::temporary_system_entry -- --ignored --exact
-          '
-      - if: runner.os != 'Linux'
-        run: cargo test --locked -p vibestem-platform --features credentials --lib credentials::tests::temporary_system_entry -- --ignored --exact
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@e286e61151b27d71b84fc888aee8e7a72a40de90
+      - id: nightly
+        run: cargo provision --miri --cache-info >> "$GITHUB_OUTPUT"
+      - id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.nightly.outputs.key }}
+          path: ${{ steps.nightly.outputs.path }}
+      - run: cargo provision --miri
+      - if: >-
+          steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' &&
+          contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name)
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.nightly.outputs.key }}
+          path: ${{ steps.nightly.outputs.path }}
+      - name: Miri
+        run: cargo ub-check --isolated ${{ github.event_name == 'pull_request' && !inputs.full-quality && '--quick' || '' }}

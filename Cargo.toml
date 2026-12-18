@@ -1,12 +1,8 @@
 [workspace]
 members = [
-    "crates/vibestem-agent-core",
-    "crates/vibestem-agent-providers",
     "crates/vibestem-dsl-core",
     "crates/vibestem-dslc",
     "crates/vibestem-grid-layout",
-    "crates/vibestem-platform",
-    "crates/vibestem-xtask",
     "crates/xtask",
 ]
 resolver = "3"

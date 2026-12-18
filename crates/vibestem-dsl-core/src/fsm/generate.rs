@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
+use std::collections::HashSet;
 use std::fmt::Write;
 
 use super::{FsmDocument, upper_camel_case};
@@ -19,31 +20,35 @@ pub fn generate_rust(document: &FsmDocument) -> String {
 /// 按指定生成器名称生成可被 `include!` 进私有模块的 Rust 元数据源码。
 pub fn generate_rust_with_generator(document: &FsmDocument, generator: &str) -> String {
     let mut events: Vec<String> = Vec::new();
+    let mut seen_events: HashSet<String> = HashSet::new();
     let mut guards: Vec<String> = Vec::new();
-    let mut rows = String::new();
+    let mut seen_guards: HashSet<String> = HashSet::new();
+    let mut rows = String::with_capacity(document.transitions.len() * 96);
     for transition in &document.transitions {
         let event = upper_camel_case(&transition.on);
-        if !events.iter().any(|existing| existing == &event) {
+        if seen_events.insert(event.clone()) {
             events.push(event.clone());
         }
-        let guard = match transition.guard.as_deref() {
+        let _ = write!(
+            rows,
+            "    Transition {{ id: \"{}\", from: State::{}, on: EventKind::{}, to: State::{}, guard: ",
+            transition.id, transition.from, event, transition.to
+        );
+        match transition.guard.as_deref() {
             Some(value) => {
                 let converted = upper_camel_case(value);
-                if !guards.iter().any(|existing| existing == &converted) {
+                if seen_guards.insert(converted.clone()) {
                     guards.push(converted.clone());
                 }
-                format!("Some(Guard::{converted})")
+                let _ = writeln!(rows, "Some(Guard::{converted}) }},");
             }
-            None => "None".to_owned(),
-        };
-        let _ = writeln!(
-            rows,
-            "    Transition {{ id: \"{}\", from: State::{}, on: EventKind::{}, to: State::{}, guard: {} }},",
-            transition.id, transition.from, event, transition.to, guard
-        );
+            None => rows.push_str("None },\n"),
+        }
     }
 
-    let mut out = String::new();
+    let mut out = String::with_capacity(
+        512 + document.states.len() * 64 + events.len() * 48 + guards.len() * 48 + rows.len(),
+    );
     let _ = writeln!(
         out,
         "// 有限状态机（FSM）'{}'：由 {generator} 从 .vs 声明确定性生成；",

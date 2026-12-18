@@ -54,6 +54,8 @@ pub fn parse_with_default_context(
     let mut current_message_numerus_seen = false;
     let mut declaration_count = 0usize;
     let mut seen_contexts = HashSet::new();
+    let mut current_context_recorded = false;
+    let mut seen_value_keys: HashSet<&str> = HashSet::new();
     let mut declaration_limit_exceeded = false;
     let mut diagnostics = Vec::new();
     let mut locations = DocumentLocations::default();
@@ -103,7 +105,7 @@ pub fn parse_with_default_context(
                 } else {
                     seen_kind = true;
                     if let Some(kind) = find_text(body, Rule::kind_name) {
-                        match kind.as_str() {
+                        match kind {
                             "language" => result.kind = Kind::Language,
                             "theme" => result.kind = Kind::Theme,
                             "variables" => result.kind = Kind::Variables,
@@ -141,8 +143,7 @@ pub fn parse_with_default_context(
                 } else {
                     seen_language = true;
                     locations.language = Some(body_offset);
-                    result.language =
-                        find_text(body, Rule::locale_name).map(|value| normalize_locale(&value));
+                    result.language = find_text(body, Rule::locale_name).map(normalize_locale);
                 }
             }
             Rule::sourcelanguage => {
@@ -158,7 +159,7 @@ pub fn parse_with_default_context(
                     seen_source_language = true;
                     locations.source_language = Some(body_offset);
                     result.source_language = match find_text(body, Rule::locale_name) {
-                        Some(value) => normalize_locale(&value),
+                        Some(value) => normalize_locale(value),
                         None => "en".to_owned(),
                     };
                 }
@@ -178,10 +179,11 @@ pub fn parse_with_default_context(
                         source,
                     );
                 }
+                current_context_recorded = true;
                 section = None;
             }
             Rule::section => {
-                section = find_text(body, Rule::section_name);
+                section = find_text(body, Rule::section_name).map(str::to_owned);
             }
             Rule::message => {
                 flush_message(&mut current_message, &mut result, &mut diagnostics, source);
@@ -194,7 +196,10 @@ pub fn parse_with_default_context(
                 if declaration_limit_exceeded {
                     continue;
                 }
-                seen_contexts.insert(current_context.clone());
+                if !current_context_recorded {
+                    seen_contexts.insert(current_context.clone());
+                    current_context_recorded = true;
+                }
                 let id = find_message_key(body, source, &mut diagnostics).unwrap_or_default();
                 if id.is_empty() {
                     push_diagnostic(
@@ -304,7 +309,7 @@ pub fn parse_with_default_context(
                         duplicate_field(&mut diagnostics, "st", body_offset, source);
                     }
                     if let Some(value) = find_text(body, Rule::status_name) {
-                        message.status = match value.as_str() {
+                        message.status = match value {
                             "finished" => Some(Status::Finished),
                             "unfinished" => Some(Status::Unfinished),
                             "vanished" => Some(Status::Vanished),
@@ -382,7 +387,7 @@ pub fn parse_with_default_context(
                     continue;
                 }
                 let mut parts = body.into_inner();
-                let Some(key) = parts.next().map(|pair| pair.as_str().to_owned()) else {
+                let Some(key_str) = parts.next().map(|pair| pair.as_str()) else {
                     continue;
                 };
                 let Some(value_pair) = parts.next() else {
@@ -398,11 +403,11 @@ pub fn parse_with_default_context(
                     );
                     continue;
                 }
-                if key.contains('_') {
+                if key_str.contains('_') {
                     push_diagnostic(
                         &mut diagnostics,
                         "pa.invalid_key",
-                        format!("value key '{key}' must use kebab-case"),
+                        format!("value key '{key_str}' must use kebab-case"),
                         body_offset,
                         source,
                     );
@@ -410,17 +415,18 @@ pub fn parse_with_default_context(
                 }
                 let (value_type, expression, expression_start, expression_end) =
                     typed_entry(value_pair, source, &mut diagnostics);
-                if result.values.iter().any(|item| item.name == key) {
+                if seen_value_keys.contains(key_str) {
                     push_diagnostic(
                         &mut diagnostics,
                         "pa.duplicate_key",
-                        format!("value key '{key}' is repeated"),
+                        format!("value key '{key_str}' is repeated"),
                         body_offset,
                         source,
                     );
                 } else if let Some(value_type) = value_type {
+                    seen_value_keys.insert(key_str);
                     result.values.push(Variable {
-                        name: key,
+                        name: key_str.to_owned(),
                         value_type,
                         expression,
                         expression_start,
@@ -543,7 +549,7 @@ fn set_header(
         );
         return;
     }
-    *target = find_text(body, value_rule);
+    *target = find_text(body, value_rule).map(str::to_owned);
 }
 
 fn flush_message(
@@ -577,9 +583,9 @@ fn flush_message(
     }
 }
 
-fn find_text(body: Pair<'_, Rule>, rule: Rule) -> Option<String> {
+fn find_text<'i>(body: Pair<'i, Rule>, rule: Rule) -> Option<&'i str> {
     if body.as_rule() == rule {
-        return Some(body.as_str().to_owned());
+        return Some(body.as_str());
     }
     body.into_inner().find_map(|pair| find_text(pair, rule))
 }
@@ -589,9 +595,14 @@ fn find_message_key(
     source: &SourcePositions<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<String> {
-    find_pair(body.clone(), Rule::bare_key)
-        .or_else(|| find_pair(body, Rule::quoted))
-        .map(|pair| decode_pair_value(pair, source, diagnostics))
+    let key = body.into_inner().next()?;
+    let inner = key.into_inner().next()?;
+    let pair = if inner.as_rule() == Rule::quoted_key {
+        inner.into_inner().next()?
+    } else {
+        inner
+    };
+    Some(decode_pair_value(pair, source, diagnostics))
 }
 
 fn field_value(
@@ -599,10 +610,18 @@ fn field_value(
     source: &SourcePositions<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> String {
-    find_pair(body.clone(), Rule::quoted)
-        .or_else(|| find_pair(body, Rule::scalar))
-        .map(|pair| decode_pair_value(pair, source, diagnostics))
-        .unwrap_or_default()
+    let Some(value) = body.into_inner().next() else {
+        return String::new();
+    };
+    let pair = if value.as_rule() == Rule::value {
+        match value.into_inner().next() {
+            Some(inner) => inner,
+            None => return String::new(),
+        }
+    } else {
+        value
+    };
+    decode_pair_value(pair, source, diagnostics)
 }
 
 fn translation_value(
@@ -610,26 +629,28 @@ fn translation_value(
     source: &SourcePositions<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<String> {
-    if let Some(array) = find_pair(body.clone(), Rule::array) {
-        return array
+    let Some(tr_value) = body.into_inner().next() else {
+        return vec![String::new()];
+    };
+    let Some(inner) = tr_value.into_inner().next() else {
+        return vec![String::new()];
+    };
+    if inner.as_rule() == Rule::array {
+        return inner
             .into_inner()
             .filter(|pair| pair.as_rule() == Rule::quoted)
             .map(|pair| decode_pair_value(pair, source, diagnostics))
             .collect();
     }
-    vec![field_value(body, source, diagnostics)]
-}
-
-fn find_pair(body: Pair<'_, Rule>, rule: Rule) -> Option<Pair<'_, Rule>> {
-    if body.as_rule() == rule {
-        Some(body)
-    } else {
-        body.into_inner().find_map(|pair| find_pair(pair, rule))
-    }
+    vec![field_value(inner, source, diagnostics)]
 }
 
 fn message_key(context: &str, id: &str) -> String {
-    format!("{context}\u{1f}{id}")
+    let mut key = String::with_capacity(context.len() + 1 + id.len());
+    key.push_str(context);
+    key.push('\u{1f}');
+    key.push_str(id);
+    key
 }
 
 fn typed_entry(
@@ -647,9 +668,15 @@ fn typed_entry(
         );
         return (None, String::new(), 0, 0);
     }
-    let value_type =
-        find_text(value_pair.clone(), Rule::type_name).and_then(|value| parse_value_type(&value));
-    let expression = find_pair(value_pair, Rule::scalar);
+    let mut value_type = None;
+    let mut expression = None;
+    for pair in value_pair.into_inner() {
+        match pair.as_rule() {
+            Rule::type_name => value_type = parse_value_type(pair.as_str()),
+            Rule::scalar => expression = Some(pair),
+            _ => {}
+        }
+    }
     let (expression, start, end) = expression.map_or_else(
         || (String::new(), 0, 0),
         |pair| {
@@ -727,6 +754,9 @@ fn decode_scalar(
     source_offset: usize,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> String {
+    if !raw.as_bytes().contains(&b'\\') {
+        return raw.to_owned();
+    }
     let mut result = String::with_capacity(raw.len());
     let mut escape_offset = None;
     for (relative_offset, character) in raw.char_indices() {

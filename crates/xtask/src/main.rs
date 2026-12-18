@@ -1,18 +1,19 @@
-//! `vibestem-kit` 工作区开发调度入口（薄包装，核心逻辑复用 `vibestem-xtask`）。
+//! `vibestem-kit` 工作区开发调度入口（薄包装，核心逻辑复用 `yuki-xtask`）。
 
 use std::env;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead};
 use std::process::ExitCode;
 
-use vibestem_xtask::diagnostics::{self, MiriSpec};
-use vibestem_xtask::layering::{self, LayerSpec, LayeringPolicy};
-use vibestem_xtask::paths::Project;
-use vibestem_xtask::{
-    Result, command, hooks, report_exit, run_clippy, run_clippy_locked, run_format,
-    run_rust_tests_locked, test_scope,
+use yuki_xtask::diagnostics::{self, MiriHome, MiriMode, MiriSpec};
+use yuki_xtask::layering::{self, LayerSpec, LayeringPolicy};
+use yuki_xtask::paths::Project;
+use yuki_xtask::{
+    Result, hooks, report_exit, run_clippy, run_clippy_locked, run_format, run_rust_tests_locked,
+    test_scope,
 };
 
 mod ci_test;
+mod provision;
 
 const XTASK_PACKAGE: &str = "xtask";
 const HOOK_BINARY: &str = "kit-git-hook";
@@ -21,24 +22,6 @@ const COVERAGE_BASELINE_PCT: f64 = 85.0;
 // 与 ai-docs/standards/layering.md 的允许边一同维护。
 const LAYERING_POLICY: LayeringPolicy = LayeringPolicy {
     layers: &[
-        LayerSpec {
-            package: "vibestem-agent-core",
-            rank: 1,
-            allowed: &[],
-            zero_required_dependencies: true,
-        },
-        LayerSpec {
-            package: "vibestem-agent-providers",
-            rank: 2,
-            allowed: &["vibestem-agent-core"],
-            zero_required_dependencies: false,
-        },
-        LayerSpec {
-            package: "vibestem-platform",
-            rank: 1,
-            allowed: &[],
-            zero_required_dependencies: true,
-        },
         LayerSpec {
             package: "vibestem-grid-layout",
             rank: 1,
@@ -58,15 +41,9 @@ const LAYERING_POLICY: LayeringPolicy = LayeringPolicy {
             zero_required_dependencies: false,
         },
         LayerSpec {
-            package: "vibestem-xtask",
-            rank: 2,
-            allowed: &["vibestem-platform"],
-            zero_required_dependencies: false,
-        },
-        LayerSpec {
             package: "xtask",
             rank: 3,
-            allowed: &["vibestem-xtask"],
+            allowed: &[],
             zero_required_dependencies: false,
         },
     ],
@@ -75,18 +52,27 @@ const LAYERING_POLICY: LayeringPolicy = LayeringPolicy {
     forbidden_product_prefixes: &["caret-"],
 };
 
+const CI_POLICY: test_scope::CiPolicy<'static> = test_scope::CiPolicy {
+    independent_paths: &[],
+    miri_packages: &["vibestem-grid-layout"],
+};
+
 const MIRI_SPEC: MiriSpec<'static> = MiriSpec {
-    lib_packages: &[
-        "vibestem-agent-core",
-        "vibestem-agent-providers",
-        "vibestem-grid-layout",
-        "vibestem-xtask",
-    ],
+    lib_packages: &["vibestem-grid-layout"],
     bin_targets: &[],
 };
 
 fn main() -> ExitCode {
     report_exit(dispatch())
+}
+
+// 路径声明只允许指向本仓成员。该规则属于本仓策略，不能让复用检查器的产品仓也受限。
+fn check_layers(project: &Project) -> Result {
+    let resolved = yuki_xtask::metadata::load_resolved_locked(project)?;
+    let workspace = yuki_xtask::metadata::parse_workspace_metadata(&resolved)?;
+    ci_test::check_paths(&workspace)?;
+    layering::validate_metadata_with_resolved(&workspace, &resolved, &LAYERING_POLICY)
+        .map_err(|error| format!("Cargo 分层检查失败：\n{error}").into())
 }
 
 fn dispatch() -> Result {
@@ -100,12 +86,10 @@ fn dispatch() -> Result {
         },
         Some("lint") => match &args[1..] {
             [flag] if flag == "--check" => {
-                layering::check(&project, &LAYERING_POLICY)?;
+                check_layers(&project)?;
                 run_clippy(&project, &[], true)
             }
-            [scope, flag] if scope == "layering" && flag == "--check" => {
-                layering::check(&project, &LAYERING_POLICY)
-            }
+            [scope, flag] if scope == "layering" && flag == "--check" => check_layers(&project),
             [scope, flag] if scope == "clippy" && flag == "--check" => {
                 run_clippy(&project, &[], true)
             }
@@ -121,21 +105,30 @@ fn dispatch() -> Result {
         Some("quality") => {
             reject_extra_args("quality", &args[1..])?;
             run_format(&project, true)?;
-            layering::check(&project, &LAYERING_POLICY)?;
+            check_layers(&project)?;
             run_clippy(&project, &[], true)?;
             ci_test::run_full(&project)?;
             hooks::check_build(&project, XTASK_PACKAGE, HOOK_BINARY, true)
         }
+        Some("provision") => provision::run(&project, &args[1..]),
         Some("ub-check") => {
-            reject_extra_args("ub-check", &args[1..])?;
-            run_miri(&project)
+            let mut mode = MiriMode::Full;
+            let mut home = MiriHome::Shared;
+            for flag in &args[1..] {
+                match flag.as_str() {
+                    "--quick" if mode == MiriMode::Full => mode = MiriMode::Quick,
+                    "--isolated" if home == MiriHome::Shared => home = MiriHome::Isolated,
+                    _ => {
+                        return Err(format!("未知或重复 ub-check 参数：{flag}\n{}", usage()).into());
+                    }
+                }
+            }
+            home.run(&project, mode, &MIRI_SPEC)
         }
         Some("coverage") => {
             reject_extra_args("coverage", &args[1..])?;
             diagnostics::coverage(&project, COVERAGE_BASELINE_PCT)
         }
-        #[cfg(any(feature = "llvm", feature = "qt"))]
-        Some("assets") => run_assets(&project, &args[1..]),
         Some("dependency-audit") => {
             reject_extra_args("dependency-audit", &args[1..])?;
             diagnostics::dependency_audit(&project, "deny.toml")
@@ -154,13 +147,12 @@ fn dispatch() -> Result {
             validate_packages(selected)?;
             run_rust_tests_locked(&project, selected, &ci_test::FEATURE_TEST_PACKAGES)
         }
-        Some("verify-changed") => test_scope::verify_changed(
-            &project,
-            parse_base_args(&args[1..])?,
-            &LAYERING_POLICY,
-            XTASK_PACKAGE,
-            HOOK_BINARY,
-        ),
+        Some("verify-changed") => {
+            let base = parse_base_args(&args[1..])?;
+            let workspace = yuki_xtask::metadata::WorkspaceMetadata::load_no_deps(&project)?;
+            ci_test::check_paths(&workspace)?;
+            test_scope::verify_changed(&project, base, &LAYERING_POLICY, XTASK_PACKAGE, HOOK_BINARY)
+        }
         Some("ci-test") => ci_test::run(&project, parse_base_args(&args[1..])?),
         Some("hooks") => match &args[1..] {
             [sub] if sub == "install" => hooks::install(&project, XTASK_PACKAGE, HOOK_BINARY, true),
@@ -171,37 +163,6 @@ fn dispatch() -> Result {
         },
         _ => Err(usage().into()),
     }
-}
-
-#[cfg(any(feature = "llvm", feature = "qt"))]
-fn run_assets(project: &Project, arguments: &[String]) -> Result {
-    use std::path::Path;
-
-    let (name, extractor) =
-        match arguments {
-            #[cfg(feature = "qt")]
-            [name, flag] if name == "qt" && flag == "--version" => {
-                println!("{}", vibestem_xtask::assets::qt::VERSION);
-                return Ok(());
-            }
-            [name] => (name.as_str(), None),
-            [name, flag, extractor] if flag == "--extractor" => {
-                (name.as_str(), Some(Path::new(extractor)))
-            }
-            _ => return Err(
-                "用法：xtask assets <llvm|qt> [--extractor <路径>] 或 xtask assets qt --version"
-                    .into(),
-            ),
-        };
-    let root = match name {
-        #[cfg(feature = "llvm")]
-        "llvm" => vibestem_xtask::assets::llvm::install(project, extractor)?,
-        #[cfg(feature = "qt")]
-        "qt" => vibestem_xtask::assets::qt::install(project, extractor)?,
-        other => return Err(format!("制品 {other:?} 未启用；请启用对应 Cargo feature").into()),
-    };
-    println!("{}", root.display());
-    Ok(())
 }
 
 // 分层检查要求每个成员都登记在此表中，可在启动 Cargo 前拒绝未知包与通配符。
@@ -240,48 +201,24 @@ fn run_test_plan(project: &Project, args: &[String]) -> Result {
             false,
         ),
     };
-    let mut output = io::stdout().lock();
-    let plan = test_scope::write_ci_plan(project, &paths, force_full, &mut output)?;
-    writeln!(
-        output,
-        "miri={}",
-        plan.full_scope || !plan.packages.is_empty()
-    )?;
+    CI_POLICY.write_ci_plan(project, &paths, force_full, io::stdout().lock())?;
     Ok(())
 }
 
-fn run_miri(project: &Project) -> Result {
-    diagnostics::miri(project, &MIRI_SPEC)?;
-    let mut command = diagnostics::miri_command(project);
-    command.env("MIRIFLAGS", "-Zmiri-disable-isolation").args([
-        "test",
-        "--locked",
-        "-p",
-        "vibestem-platform",
-        "--features",
-        "crash-reporting",
-        "--lib",
-        "--test",
-        "crash_handler",
-    ]);
-    command::run(&mut command)
-}
-
 fn usage() -> &'static str {
-    "用法：cargo <format|lint|quality|ub-check|coverage|dependency-audit|test-plan|test-rust|verify-changed|ci-test|hooks>\n\
+    "用法：cargo <format|lint|quality|provision|ub-check|coverage|dependency-audit|test-plan|test-rust|verify-changed|ci-test|hooks>\n\
      - cargo format [--check]\n\
      - cargo lint [layering|clippy [--package <pkg>]] --check\n\
      - cargo quality\n\
-     - cargo ub-check\n\
+     - cargo provision [--cache-info] [--quality] [--coverage] [--miri]\n\
+     - cargo ub-check [--quick] [--isolated]\n\
      - cargo coverage\n\
      - cargo dependency-audit\n\
      - cargo test-plan [--base <ref> | --ci [--force-full | --base <ref>]]\n\
      - cargo test-rust <--workspace | package ...>\n\
      - cargo verify-changed [--base <ref>]\n\
      - cargo ci-test [--base <ref>]\n\
-     - cargo hooks <install|check>\n\
-     - cargo run --locked -p xtask --features <llvm|qt> -- assets <llvm|qt> [--extractor <路径>]\n\
-     - cargo run --locked -p xtask --features qt -- assets qt --version"
+     - cargo hooks <install|check>"
 }
 
 fn reject_extra_args(name: &str, args: &[String]) -> Result {

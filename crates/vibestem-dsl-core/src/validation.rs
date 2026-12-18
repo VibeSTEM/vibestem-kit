@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 署名：Yuki Lu
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::diagnostic::{SourcePositions, push_diagnostic};
 use crate::{Diagnostic, Document, Kind, Status};
@@ -183,14 +183,12 @@ fn validate_messages(
     locations: &DocumentLocations,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let mut sources: BTreeMap<(String, String), String> = BTreeMap::new();
-    for message in document.messages.values() {
-        let message_locations = locations
-            .messages
-            .get(&format!("{}\u{1f}{}", message.context, message.id));
+    let mut sources: HashMap<(&str, &str), &str> = HashMap::with_capacity(document.messages.len());
+    for (key, message) in &document.messages {
+        let message_locations = locations.messages.get(key);
         let message_offset = message_locations.map_or(source.len(), |item| item.declaration);
-        let source_key = (message.context.clone(), message.source.clone());
-        if let Some(previous_id) = sources.insert(source_key, message.id.clone())
+        let source_key = (message.context.as_str(), message.source.as_str());
+        if let Some(previous_id) = sources.insert(source_key, message.id.as_str())
             && previous_id != message.id
         {
             push_diagnostic(
@@ -233,12 +231,18 @@ fn validate_messages(
             );
         }
         if message.status != Some(Status::Unfinished) && message.status != Some(Status::Vanished) {
+            let source_has_percent = message.source.as_bytes().contains(&b'%');
+            let mut source_placeholders: Option<Vec<&str>> = None;
             for translation in message.translations.values() {
-                if translation
-                    .forms
-                    .iter()
-                    .any(|form| placeholders(&message.source) != placeholders(form))
-                {
+                let mismatch = translation.forms.iter().any(|form| {
+                    if !source_has_percent && !form.as_bytes().contains(&b'%') {
+                        return false;
+                    }
+                    let expected =
+                        source_placeholders.get_or_insert_with(|| placeholders(&message.source));
+                    *expected != placeholders(form)
+                });
+                if mismatch {
                     push_diagnostic(
                         diagnostics,
                         "pa.placeholder_mismatch",
@@ -255,14 +259,21 @@ fn validate_messages(
     }
 }
 
-pub(crate) fn placeholders(value: &str) -> Vec<String> {
+pub(crate) fn placeholders_equal(left: &str, right: &str) -> bool {
+    if !left.as_bytes().contains(&b'%') && !right.as_bytes().contains(&b'%') {
+        return true;
+    }
+    placeholders(left) == placeholders(right)
+}
+
+pub(crate) fn placeholders(value: &str) -> Vec<&str> {
     let bytes = value.as_bytes();
     let mut result = Vec::new();
     let mut index = 0;
     while index + 1 < bytes.len() {
         if bytes[index] == b'%' {
             if bytes[index + 1] == b'n' {
-                result.push("%n".to_owned());
+                result.push(&value[index..index + 2]);
                 index += 2;
                 continue;
             }
@@ -272,12 +283,12 @@ pub(crate) fn placeholders(value: &str) -> Vec<String> {
                 while index < bytes.len() && bytes[index].is_ascii_digit() {
                     index += 1;
                 }
-                result.push(value[start..index].to_owned());
+                result.push(&value[start..index]);
                 continue;
             }
         }
         index += 1;
     }
-    result.sort();
+    result.sort_unstable();
     result
 }

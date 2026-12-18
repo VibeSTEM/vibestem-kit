@@ -5,11 +5,15 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use vibestem_xtask::{Result, tools::Staging};
+use yuki_xtask::{Result, tools::Staging};
 
 fn main() -> Result {
     if let Some(path) = env::var_os("VIBESTEM_CLI_TRACE") {
         let args = env::args().skip(1).collect::<Vec<_>>();
+        if args[0] == "component" {
+            println!("miri\nrust-src");
+            return Ok(());
+        }
         writeln!(
             OpenOptions::new().append(true).open(path)?,
             "{}",
@@ -28,11 +32,11 @@ fn check_plans() -> Result {
     for (args, input, expected) in [
         (
             &[][..],
-            "crates/vibestem-platform/src/platform.rs\n",
+            "crates/vibestem-grid-layout/src/lib.rs\n",
             &[
                 "changed_files=1",
-                "packages_l1=[\"vibestem-platform\"]",
-                "packages_l2=[\"vibestem-xtask\",\"xtask\"]",
+                "packages_l1=[\"vibestem-grid-layout\"]",
+                "packages_l2=[]",
                 "miri=true",
             ][..],
         ),
@@ -42,7 +46,7 @@ fn check_plans() -> Result {
             &[
                 "packages_l1=[\"vibestem-dsl-core\"]",
                 "packages_l2=[\"vibestem-dslc\"]",
-                "miri=true",
+                "miri=false",
             ],
         ),
         (
@@ -51,8 +55,13 @@ fn check_plans() -> Result {
             &[
                 "packages_l1=[\"vibestem-dslc\"]",
                 "packages_l2=[]",
-                "miri=true",
+                "miri=false",
             ],
+        ),
+        (
+            &[],
+            "crates/xtask/src/main.rs\n",
+            &["rust=true", "packages=[\"xtask\"]", "miri=false"],
         ),
         (
             &[],
@@ -75,7 +84,7 @@ fn check_plans() -> Result {
             &[
                 "full_scope=true",
                 "packages_l1=[]",
-                "packages_l2=[\"vibestem-agent-core\",\"vibestem-agent-providers\",\"vibestem-dsl-core\",\"vibestem-dslc\",\"vibestem-grid-layout\",\"vibestem-platform\",\"vibestem-xtask\",\"xtask\"]",
+                "packages_l2=[\"vibestem-dsl-core\",\"vibestem-dslc\",\"vibestem-grid-layout\",\"xtask\"]",
                 "miri=true",
             ],
         ),
@@ -112,6 +121,11 @@ fn check_dispatch() -> Result {
         env::current_exe()?,
         dir.path().join(format!("cargo{}", env::consts::EXE_SUFFIX)),
     )?;
+    fs::copy(
+        env::current_exe()?,
+        dir.path()
+            .join(format!("rustup{}", env::consts::EXE_SUFFIX)),
+    )?;
     let cli = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
         cmd.env("VIBESTEM_CLI_TRACE", &trace)
@@ -123,6 +137,7 @@ fn check_dispatch() -> Result {
         &["test-plan", "--ci", "--base"],
         &["test-plan", "--ci", "--base", "--force-full"],
         &["test-plan", "--ci", "--unknown"],
+        &["ub-check", "--unknown"],
         &["test-rust"],
         &["test-rust", "--workspace", "xtask"],
         &["test-rust", "xtask", "unknown"],
@@ -137,11 +152,27 @@ fn check_dispatch() -> Result {
             "{args:?}: {output:?}"
         );
     }
+    for args in [
+        &["provision", "--bad"][..],
+        &["provision", "--quality", "--quality"],
+        &["provision", "--cache-info"],
+        &["provision", "--cache-info", "--miri", "--quality"],
+        &["ub-check", "--isolated", "--isolated"],
+    ] {
+        assert!(!cli().args(args).output()?.status.success(), "{args:?}");
+    }
+    for name in ["--miri", "--quality", "--coverage"] {
+        let output = cli().args(["provision", name, "--cache-info"]).output()?;
+        assert!(output.status.success(), "{output:?}");
+        let fields = String::from_utf8(output.stdout)?;
+        assert_eq!(fields.lines().count(), 2);
+        assert!(fields.starts_with("key=") && fields.contains("\npath=.toolchain"));
+    }
     assert_eq!(fs::read_to_string(&trace)?, "");
     for args in [
-        "lint clippy --package vibestem-platform --check",
+        "lint clippy --package vibestem-dsl-core --check",
         "lint clippy --package vibestem-grid-layout --check",
-        "test-rust vibestem-grid-layout vibestem-xtask",
+        "test-rust vibestem-grid-layout vibestem-dslc",
         "test-rust --workspace",
     ] {
         let output = cli().args(args.split_whitespace()).output()?;
@@ -153,20 +184,25 @@ fn check_dispatch() -> Result {
         .output()?;
     assert_eq!(failed.status.code(), Some(37), "{failed:?}");
     assert_eq!(
-        fs::read_to_string(trace)?,
+        fs::read_to_string(&trace)?,
         concat!(
-            "clippy --locked -p vibestem-platform --all-targets -- -D warnings\n",
-            "clippy --locked -p vibestem-platform --all-features --all-targets -- -D warnings\n",
+            "clippy --locked -p vibestem-dsl-core --all-targets -- -D warnings\n",
             "clippy --locked -p vibestem-grid-layout --all-targets -- -D warnings\n",
-            "check --locked --benches -p vibestem-grid-layout -p vibestem-xtask\n",
-            "test --locked -p vibestem-grid-layout -p vibestem-xtask\n",
-            "test --locked -p vibestem-xtask --all-features\n",
+            "check --locked --benches -p vibestem-grid-layout -p vibestem-dslc\n",
+            "test --locked -p vibestem-grid-layout -p vibestem-dslc\n",
             "check --locked --benches --workspace\n",
             "test --locked --workspace\n",
-            "test --locked -p vibestem-platform --all-features\n",
-            "test --locked -p vibestem-xtask --all-features\n",
-            "test --locked -p xtask --all-features\n",
             "check --locked --benches -p xtask\n",
+        )
+    );
+    fs::write(&trace, "")?;
+    let output = cli().args(["ub-check", "--quick"]).output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(trace)?,
+        concat!(
+            "miri setup\n",
+            "miri test -p vibestem-grid-layout --lib --locked\n",
         )
     );
     Ok(())

@@ -92,10 +92,14 @@ fn required_path(arguments: &[String], index: usize) -> Result<&Path, String> {
 }
 
 fn read_source(path: &Path) -> Result<String, String> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .map_err(|error| format!("read {}: {error}", path.display()))?
-        .take(MAX_SOURCE_BYTES as u64 + 1)
+    let file = fs::File::open(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let initial_capacity = file
+        .metadata()
+        .ok()
+        .and_then(|metadata| usize::try_from(metadata.len()).ok())
+        .map_or(0, |len| len.min(MAX_SOURCE_BYTES + 1));
+    let mut bytes = Vec::with_capacity(initial_capacity);
+    file.take(MAX_SOURCE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| format!("read {}: {error}", path.display()))?;
     if bytes.len() > MAX_SOURCE_BYTES {
