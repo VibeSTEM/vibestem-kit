@@ -14,7 +14,7 @@ name = "kit-git-hook"
 path = "../../.githooks/hooks.rs"
 
 [dependencies]
-yuki-xtask = { git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "e286e61151b27d71b84fc888aee8e7a72a40de90", version = "=0.1.0" }
+yuki-xtask = { git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1", version = "=0.1.0" }
 
 [lints]
 workspace = true

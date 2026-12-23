@@ -568,15 +568,16 @@ dependencies = [
 [[package]]
 name = "yuki-platform"
 version = "0.1.0"
-source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=e286e61151b27d71b84fc888aee8e7a72a40de90#e286e61151b27d71b84fc888aee8e7a72a40de90"
+source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1#68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1"
 
 [[package]]
 name = "yuki-xtask"
 version = "0.1.0"
-source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=e286e61151b27d71b84fc888aee8e7a72a40de90#e286e61151b27d71b84fc888aee8e7a72a40de90"
+source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1#68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1"
 dependencies = [
  "serde",
  "serde_json",
+ "shlex",
  "yuki-platform",
 ]
 
