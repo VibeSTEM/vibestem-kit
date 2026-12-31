@@ -46,7 +46,7 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
       - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
@@ -77,7 +77,7 @@ jobs:
         with:
           persist-credentials: false
       - id: rust
-        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           components: rustfmt
       - id: cache
@@ -134,7 +134,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - *checkout
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           components: clippy
       - id: cache
@@ -162,7 +162,7 @@ jobs:
     timeout-minutes: 45
     steps: &tests
       - *checkout
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
       - id: cache
         uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
@@ -198,7 +198,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - *checkout
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
       - id: nightly
         run: cargo provision --miri --cache-info >> "$GITHUB_OUTPUT"
       - id: restore
