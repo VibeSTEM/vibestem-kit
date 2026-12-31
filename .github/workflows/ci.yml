@@ -98,14 +98,14 @@ jobs:
           downloads-hit: ${{ steps.rust.outputs.download-cache-hit }}
       - id: deny
         if: runner.os == 'Linux'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           tool: cargo-deny
       - name: 准备审计工具（远端命中 ${{ steps.deny.outputs.cache-hit == 'true' }}）
         if: runner.os == 'Linux'
         run: cargo provision --quality
       - if: runner.os == 'Linux' && github.ref == 'refs/heads/main'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           tool: cargo-deny
           mode: save
