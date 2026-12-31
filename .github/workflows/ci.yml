@@ -47,7 +47,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
       - id: plan
@@ -81,7 +81,7 @@ jobs:
         with:
           components: rustfmt
       - id: cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
       - name: 准备锁定的宿主依赖
@@ -91,7 +91,7 @@ jobs:
           host="$(rustc -vV | awk '/^host: / { print $2 }' | tr -d '\r')"
           cargo fetch --locked --target "${host:?}"
       - if: github.ref == 'refs/heads/main'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           mode: save
           save-downloads: "true"
@@ -116,7 +116,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: cargo dependency-audit
       - if: github.ref == 'refs/heads/main'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
           mode: save
@@ -138,13 +138,13 @@ jobs:
         with:
           components: clippy
       - id: cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-lint
       - run: cargo lint clippy --package "${{ matrix.package }}" --check
       # main 全量矩阵中仅由依赖较多的核心库发布每个宿主的缓存。
       - if: github.ref == 'refs/heads/main' && matrix.package == 'vibestem-dsl-core'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-lint
           mode: save
@@ -164,12 +164,12 @@ jobs:
       - *checkout
       - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
       - id: cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-test
       - run: cargo test-rust "${{ matrix.package }}"
       - if: github.ref == 'refs/heads/main' && matrix.package == 'vibestem-dsl-core'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-test
           mode: save
