@@ -202,12 +202,12 @@ jobs:
       - id: nightly
         run: cargo provision --miri --cache-info >> "$GITHUB_OUTPUT"
       - id: restore
-        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           key: ${{ steps.nightly.outputs.key }}
           path: ${{ steps.nightly.outputs.path }}
       - run: cargo provision --miri
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           mode: save
           key: ${{ steps.nightly.outputs.key }}
